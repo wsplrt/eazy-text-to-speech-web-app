@@ -1,0 +1,252 @@
+#!/usr/bin/env node
+/**
+ * Download a small, verified set of UI assets from
+ * https://github.com/bartekl1/windows-ui-assets.
+ *
+ * The upstream repository contains Windows XP..11 assets, not a Windows 98
+ * set. We use the XP set as the closest visual match and keep a local cache in
+ * assets-src/win98/ (ignored by git). Every download is checked for a non-empty
+ * file with the expected binary signature. Missing files never break a build:
+ * an SVG/CSS fallback is written and recorded in asset-manifest.json.
+ */
+import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+const OUT = path.join(ROOT, "dist", "win98-assets");
+const CACHE = path.join(ROOT, "assets-src", "win98");
+const REPO = "bartekl1/windows-ui-assets";
+const API = `https://api.github.com/repos/${REPO}`;
+const USER_AGENT = "win98-speech-studio-asset-preparer";
+
+const enc = (p) => p.split("/").map(encodeURIComponent).join("/");
+
+// Logical output name -> verified upstream path (Windows XP = closest match).
+const WANTED = {
+  "icons/start.ico": "Icons/Windows XP/ico/shell32.dll/ICON1001_1.ico",
+  "icons/folder.ico": "Icons/Windows XP/ico/shell32.dll/ICON1003_1.ico",
+  "icons/computer.ico": "Icons/Windows XP/ico/shell32.dll/ICON1004_1.ico",
+  "icons/speaker.ico": "Icons/Windows XP/ico/shell32.dll/ICON1005_1.ico",
+  "icons/microphone.ico": "Icons/Windows XP/ico/shell32.dll/ICON1006_1.ico",
+  "icons/play.ico": "Icons/Windows XP/ico/shell32.dll/ICON1007_1.ico",
+  "icons/stop.ico": "Icons/Windows XP/ico/shell32.dll/ICON1008_1.ico",
+  "icons/download.ico": "Icons/Windows XP/ico/shell32.dll/ICON1009_1.ico",
+  "icons/settings.ico": "Icons/Windows XP/ico/shell32.dll/ICON1010_1.ico",
+  "icons/info.ico": "Icons/Windows XP/ico/shell32.dll/ICON1011_1.ico",
+  "icons/warning.ico": "Icons/Windows XP/ico/shell32.dll/ICON10_1.ico",
+  "icons/error.ico": "Icons/Windows XP/ico/shell32.dll/ICON11_1.ico",
+  "icons/close.ico": "Icons/Windows XP/ico/shell32.dll/ICON12_1.ico",
+  "icons/minimize.ico": "Icons/Windows XP/ico/shell32.dll/ICON13_1.ico",
+  "icons/maximize.ico": "Icons/Windows XP/ico/shell32.dll/ICON14_1.ico",
+  "icons/restore.ico": "Icons/Windows XP/ico/shell32.dll/ICON15_1.ico",
+  "icons/help.ico": "Icons/Windows XP/ico/shell32.dll/ICON16_1.ico",
+  "icons/text.ico": "Icons/Windows XP/ico/shell32.dll/ICON133_1.ico",
+  "icons/voice.ico": "Icons/Windows XP/ico/shell32.dll/ICON134_1.ico",
+  "icons/music.ico": "Icons/Windows XP/ico/shell32.dll/ICON135_1.ico",
+  "icons/star.ico": "Icons/Windows XP/ico/shell32.dll/ICON137_1.ico",
+  "icons/search.ico": "Icons/Windows XP/ico/shell32.dll/ICON138_1.ico",
+  "icons/save.ico": "Icons/Windows XP/ico/shell32.dll/ICON139_1.ico",
+  "icons/open.ico": "Icons/Windows XP/ico/shell32.dll/ICON140_1.ico",
+  "icons/new.ico": "Icons/Windows XP/ico/shell32.dll/ICON141_1.ico",
+  "icons/cut.ico": "Icons/Windows XP/ico/shell32.dll/ICON142_1.ico",
+  "icons/copy.ico": "Icons/Windows XP/ico/shell32.dll/ICON143_1.ico",
+  "icons/paste.ico": "Icons/Windows XP/ico/shell32.dll/ICON144_1.ico",
+  "icons/undo.ico": "Icons/Windows XP/ico/shell32.dll/ICON145_1.ico",
+  "icons/redo.ico": "Icons/Windows XP/ico/shell32.dll/ICON146_1.ico",
+  "icons/print.ico": "Icons/Windows XP/ico/shell32.dll/ICON147_1.ico",
+  "cursors/arrow.cur": "Cursors/Windows XP/arrow_m.cur",
+  "cursors/beam.cur": "Cursors/Windows XP/beam_m.cur",
+  "cursors/busy.cur": "Cursors/Windows XP/busy_m.cur",
+  "cursors/working.ani": "Cursors/Windows XP/appstart.ani",
+  "cursors/link.cur": "Cursors/Windows XP/wait_m.cur",
+  "cursors/move.cur": "Cursors/Windows XP/move_m.cur",
+  "sounds/start.wav": "Sounds/Windows XP/Windows XP Start.wav",
+  "sounds/error.wav": "Sounds/Windows XP/Windows XP Error.wav",
+  "sounds/notify.wav": "Sounds/Windows XP/Windows XP Notify.wav",
+  "sounds/ding.wav": "Sounds/Windows XP/Windows XP Ding.wav",
+};
+
+function fallbackSvg(label = "?") {
+  const text = String(label).replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "?";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#c0c0c0"/><rect x="1" y="1" width="14" height="14" fill="none" stroke="#fff"/><text x="8" y="12" font-size="9" text-anchor="middle" font-family="monospace">${text}</text></svg>`;
+}
+
+const GENERATED_ASSETS = {
+  "frames/window-frame.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect x="1" y="1" width="318" height="198" fill="#c0c0c0" stroke="#fff" stroke-width="2"/><rect x="4" y="4" width="312" height="192" fill="none" stroke="#808080" stroke-width="2"/><rect x="7" y="7" width="306" height="186" fill="none" stroke="#dfdfdf"/></svg>`,
+};
+
+const FALLBACK_CSS = `/* Generated by scripts/prepare-assets.mjs. */
+.win98-asset-fallback {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  background: #c0c0c0;
+  border: 1px outset #fff;
+  color: #000;
+  font: 9px/14px monospace;
+  text-align: center;
+}
+`;
+
+function validAsset(logical, buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4) return false;
+  const ext = path.extname(logical).toLowerCase();
+  if (ext === ".ico") return buf.readUInt16LE(0) === 0 && buf.readUInt16LE(2) === 1;
+  if (ext === ".cur") return buf.readUInt16LE(0) === 0 && buf.readUInt16LE(2) === 2;
+  if (ext === ".ani" || ext === ".wav") return buf.subarray(0, 4).toString("ascii") === "RIFF";
+  return buf.length > 0;
+}
+
+const execFileAsync = promisify(execFile);
+
+async function curlGet(url) {
+  // Some sandboxed Node runtimes do not load the system CA store. curl does,
+  // and still performs normal certificate verification (we never disable TLS).
+  const { stdout } = await execFileAsync("curl", ["-fsSL", "--max-time", "20", "-H", `Accept: application/vnd.github.raw+json`, "-H", `User-Agent: ${USER_AGENT}`, url], {
+    encoding: "buffer",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
+}
+
+async function fetchFromGithub(upstream) {
+  // The contents API supports raw media responses and, unlike
+  // raw.githubusercontent.com, is available in restricted build networks.
+  const url = `${API}/contents/${enc(upstream)}?ref=main`;
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: "application/vnd.github.raw+json", "User-Agent": USER_AGENT },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  } catch (e) {
+    if (e.cause?.code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" || e.cause?.code === "UNABLE_TO_GET_ISSUER_CERT") {
+      return await curlGet(url);
+    }
+    throw e;
+  }
+}
+
+async function getAsset(logical, upstream) {
+  const cachedPath = path.join(CACHE, logical);
+  try {
+    if (existsSync(cachedPath)) {
+      const cached = await fs.readFile(cachedPath);
+      if (validAsset(logical, cached)) return { buffer: cached, cached: true };
+    }
+  } catch {
+    // A partial cache entry is simply downloaded again.
+  }
+  const buffer = await fetchFromGithub(upstream);
+  if (!validAsset(logical, buffer)) throw new Error("invalid file signature or empty file");
+  await fs.mkdir(path.dirname(cachedPath), { recursive: true });
+  await fs.writeFile(cachedPath, buffer);
+  return { buffer, cached: false };
+}
+
+async function checkLicense() {
+  let data;
+  try {
+    const res = await fetch(API, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return { spdx: null, url: null, note: `License check returned HTTP ${res.status}.` };
+    data = await res.json();
+  } catch (e) {
+    if (e.cause?.code !== "UNABLE_TO_VERIFY_LEAF_SIGNATURE" && e.cause?.code !== "UNABLE_TO_GET_ISSUER_CERT") {
+      return { spdx: null, url: null, note: `License check unavailable: ${e.message}` };
+    }
+    try {
+      const { stdout } = await execFileAsync("curl", ["-fsSL", "--max-time", "15", API], { encoding: "utf8" });
+      data = JSON.parse(stdout);
+    } catch (curlError) {
+      return { spdx: null, url: null, note: `License check unavailable: ${curlError.message}` };
+    }
+  }
+  const license = data.license;
+  return {
+    spdx: license?.spdx_id ?? null,
+    url: license?.url ?? null,
+    note: license
+      ? "Upstream license metadata recorded; verify before redistribution."
+      : "No license was declared by the upstream repository; verify redistribution terms before publishing.",
+  };
+}
+
+async function main() {
+  // dist is generated output; remove stale fallbacks from earlier runs.
+  await fs.rm(OUT, { recursive: true, force: true });
+  await fs.mkdir(OUT, { recursive: true });
+  const entries = Object.entries(WANTED);
+  const results = new Array(entries.length);
+  let next = 0;
+  // A small concurrency limit avoids serial latency without hammering the API.
+  async function worker() {
+    while (next < entries.length) {
+      const index = next++;
+      const [logical, upstream] = entries[index];
+      const dest = path.join(OUT, logical);
+      try {
+        const { buffer, cached } = await getAsset(logical, upstream);
+        await fs.mkdir(path.dirname(dest), { recursive: true });
+        await fs.writeFile(dest, buffer);
+        results[index] = { logical, ok: true, upstream, bytes: buffer.length, sha256: crypto.createHash("sha256").update(buffer).digest("hex"), cached };
+      } catch (e) {
+        await fs.rm(dest, { force: true }).catch(() => undefined);
+        const fallbackPath = dest.replace(/\.(ico|cur|ani|wav)$/i, ".svg");
+        await fs.mkdir(path.dirname(fallbackPath), { recursive: true });
+        await fs.writeFile(fallbackPath, fallbackSvg(path.basename(logical)));
+        results[index] = { logical, ok: false, upstream, error: String(e.message || e), fallback: path.relative(OUT, fallbackPath) };
+        console.warn(`[assets] MISS ${logical} <- ${upstream} (${e.message}); SVG fallback written`);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, () => worker()));
+  for (const [logical, svg] of Object.entries(GENERATED_ASSETS)) {
+    const buffer = Buffer.from(svg);
+    const dest = path.join(OUT, logical);
+    await fs.mkdir(path.dirname(dest), { recursive: true });
+    await fs.writeFile(dest, buffer);
+    results.push({ logical, ok: true, upstream: null, bytes: buffer.length, sha256: crypto.createHash("sha256").update(buffer).digest("hex"), generated: true });
+  }
+  const license = await checkLicense();
+  const files = Object.fromEntries(results.map((r) => [r.logical, {
+    ok: r.ok,
+    upstream: r.upstream,
+    ...(r.ok ? { bytes: r.bytes, sha256: r.sha256, cached: r.cached, generated: r.generated ?? false } : { error: r.error, fallback: r.fallback }),
+  }]));
+  const manifest = {
+    generatedAt: new Date().toISOString(),
+    source: `https://github.com/${REPO}`,
+    sourceNote: "Upstream provides Windows XP..11 assets, not a Windows 98 set; XP assets are used as the closest match.",
+    license,
+    fallback: { css: "fallback.css", svg: "fallback.svg" },
+    files,
+  };
+  await fs.writeFile(path.join(OUT, "fallback.css"), FALLBACK_CSS);
+  await fs.writeFile(path.join(OUT, "fallback.svg"), fallbackSvg());
+  await fs.writeFile(path.join(OUT, "asset-manifest.json"), JSON.stringify(manifest, null, 2));
+
+  // When the client has already been built, expose the manifest there too.
+  const clientAssets = path.join(ROOT, "dist", "client", "win98-assets");
+  if (existsSync(path.join(ROOT, "dist", "client"))) {
+    await fs.mkdir(clientAssets, { recursive: true });
+    for (const name of ["asset-manifest.json", "fallback.css", "fallback.svg"]) {
+      await fs.copyFile(path.join(OUT, name), path.join(clientAssets, name));
+    }
+  }
+  const ok = results.filter((r) => r.ok).length;
+  const failed = results.length - ok;
+  console.log(`[assets] done: ${ok} downloaded/cached/generated, ${failed} fallback(s) -> ${OUT}`);
+  if (failed > 0) console.warn("[assets] Build continues with generated fallbacks; check the manifest for details.");
+}
+
+main().catch((e) => {
+  console.error("[assets] fatal:", e);
+  process.exit(1);
+});
