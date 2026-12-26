@@ -1,0 +1,32 @@
+services:
+  speech-studio:
+    build: .
+    image: win98-speech-studio
+    container_name: win98-speech-studio
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      # Empty is allowed for offline voice fallback; set it for real synthesis.
+      AZURE_SPEECH_KEY: "${AZURE_SPEECH_KEY:-}"
+      AZURE_SPEECH_REGION: "${AZURE_SPEECH_REGION:-eastus}"
+      CACHE_DIR: "/app/data/cache"
+      RATE_LIMIT_RPM: "${RATE_LIMIT_RPM:-30}"
+      MAX_TEXT_CHARS: "${MAX_TEXT_CHARS:-5000}"
+      VOICES_CACHE_TTL_SEC: "${VOICES_CACHE_TTL_SEC:-21600}"
+      MAX_BODY_BYTES: "${MAX_BODY_BYTES:-262144}"
+      CORS_ORIGIN: "${CORS_ORIGIN:-}"
+      TRUST_PROXY: "${TRUST_PROXY:-1}"
+    volumes:
+      - speech-cache:/app/data/cache
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  speech-cache:
