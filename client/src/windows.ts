@@ -1,4 +1,5 @@
 /** Minimal Win98 window manager: drag, focus, minimize, maximize, taskbar. */
+import { appUrl } from "./paths.js";
 
 export interface WinHandle {
   el: HTMLElement;
@@ -12,8 +13,8 @@ let zTop = 10;
 let activeId: string | null = null;
 
 export function assetUrl(logical: string): string {
-  // prefer downloaded asset, fall back to generated SVG placeholder
-  return `/win98-assets/${logical}`;
+  // Prefer downloaded assets; the image onerror handlers provide SVG fallback.
+  return appUrl(`win98-assets/${logical.replace(/^\/+/, "")}`);
 }
 
 export function iconOrFallback(logical: string, fallbackSvg: string): HTMLImageElement {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mergeAudioBlobs } from "../client/src/audio.js";
+import { mergeAudioBlobs, mergeEdgeAudioBlobs } from "../client/src/audio.js";
 import { concatWav } from "../server/src/routes.js";
 
 function wav(pcmText: string): Buffer {
@@ -24,6 +24,12 @@ function wav(pcmText: string): Buffer {
 describe("audio merging", () => {
   it("concatenates MP3 bytes", async () => {
     const merged = await mergeAudioBlobs([new Blob(["one"]), new Blob(["two"])], "mp3");
+    expect(Buffer.from(await merged.arrayBuffer()).toString()).toBe("onetwo");
+  });
+
+  it("uses the MP3-only merger for Edge chunks", async () => {
+    const merged = await mergeEdgeAudioBlobs([new Blob(["one"], { type: "audio/mpeg" }), new Blob(["two"])]);
+    expect(merged.type).toBe("audio/mpeg");
     expect(Buffer.from(await merged.arrayBuffer()).toString()).toBe("onetwo");
   });
 

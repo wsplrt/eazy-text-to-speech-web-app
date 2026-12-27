@@ -1,7 +1,17 @@
 node_modules/
 dist/
+release/
+# Local viewer copies; canonical archives are generated under release/ and dist/.
+# The Edge ZIP is intentionally tracked as the downloadable release artifact.
+/win98-speech-studio-php.zip
+/win98-speech-studio-php.tar.gz
+/win98-speech-studio-edge-php.tar.gz
 data/
 assets-src/
+cache/*
+!cache/.gitkeep
 .env
+.env.*
+!.env.example
 *.log
 .DS_Store

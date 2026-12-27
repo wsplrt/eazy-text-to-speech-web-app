@@ -58,8 +58,44 @@ export function buildSsml(text: string, opts: BuildSsmlOptions): string {
   return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis"${styleNamespace} xml:lang="${escapeXml(locale)}"><voice name="${escapeXml(opts.voice)}">${content}</voice></speak>`;
 }
 
+/** Convert the short voice identifier used by the catalog to Read Aloud's form. */
+export function edgeVoiceName(voice: string): string {
+  const value = voice.trim();
+  if (/^Microsoft Server Speech Text to Speech Voice \(.+,.+\)$/.test(value)) return value;
+  const match = value.match(/^([a-z]{2,}(?:-[A-Z][a-z]{3})?)-([A-Z]{2,})-(.+Neural)$/);
+  if (!match) return value;
+  let [, language, region, name] = match;
+  const separator = name.indexOf("-");
+  if (separator >= 0) {
+    region += `-${name.slice(0, separator)}`;
+    name = name.slice(separator + 1);
+  }
+  return `Microsoft Server Speech Text to Speech Voice (${language}-${region}, ${name})`;
+}
+
+function signed(value: number, suffix: string): string {
+  return `${value >= 0 ? "+" : ""}${value}${suffix}`;
+}
+
+/**
+ * Build SSML in the form expected by Microsoft Edge Read Aloud. The numeric
+ * API keeps the original -100..100 rate, -50..50 pitch and 0..100 volume
+ * controls; pitch semitones are mapped to Hz and volume to a relative percent.
+ * Azure speaking-style extensions are intentionally not emitted.
+ */
+export function buildEdgeSsml(text: string, opts: BuildSsmlOptions): string {
+  const locale = opts.locale || localeFromVoice(opts.voice) || "en-US";
+  const rateValue = clamp(Math.round(opts.rate ?? 0), -100, 100);
+  const pitchValue = clamp(Math.round((opts.pitch ?? 0) * 100), -5000, 5000);
+  const volumeValue = clamp(Math.round(opts.volume ?? 100), 0, 100) - 100;
+  const prosody = `<prosody rate="${signed(rateValue, "%")}" pitch="${signed(pitchValue, "Hz")}" volume="${signed(volumeValue, "%")}">${escapeXml(text)}</prosody>`;
+  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${escapeXml(locale)}"><voice name="${escapeXml(edgeVoiceName(opts.voice))}">${prosody}</voice></speak>`;
+}
+
 export function localeFromVoice(voice: string): string | null {
-  const m = voice.match(/^([a-z]{2,3}-[A-Z]{2})/);
+  const longName = voice.match(/^Microsoft Server Speech Text to Speech Voice \(([^,()]+),/);
+  if (longName) return longName[1].trim();
+  const m = voice.match(/^([a-z]{2,}(?:-[A-Z][a-z]{3})?-[A-Z]{2,})/);
   return m ? m[1] : null;
 }
 
@@ -154,12 +190,12 @@ export function validateSsml(ssml: string): string | null {
     if (token.startsWith("<!--") || token.startsWith("<?")) continue;
     if (/^<!/i.test(token)) return "SSML must not contain declarations.";
     const match = token.match(/^<\s*(\/?)\s*([A-Za-z_][\w:.-]*)([\s\S]*?)\/?\s*>$/);
-    if (!match) return `Malformed XML tag: ${token.slice(0, 80)}`;
+    if (!match) return "Malformed XML tag.";
     const [, closing, rawName, rest] = match;
     const name = rawName.toLowerCase();
     const selfClosing = /\/\s*>$/.test(token);
     if (closing) {
-      if (selfClosing) return `Malformed closing tag: ${token}`;
+      if (selfClosing) return "Malformed closing tag.";
       const expected = stack.pop();
       if (!expected || expected.toLowerCase() !== name) {
         return `Unbalanced </${rawName}> tag${expected ? ` (expected </${expected}>)` : " (no open tag)"}.`;

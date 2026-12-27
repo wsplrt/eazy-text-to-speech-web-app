@@ -1,4 +1,5 @@
 import type { SynthesizeRequest, VoicesResponse } from "../../shared/types.js";
+import { apiUrl } from "./paths.js";
 
 export class ApiError extends Error {
   code: string;
@@ -23,20 +24,28 @@ async function parseError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, code, message);
 }
 
-export async function fetchHealth(signal?: AbortSignal): Promise<{ ok: boolean; azureConfigured: boolean; region: string }> {
-  const res = await fetch("/health", { signal });
+export interface HealthResponse {
+  ok: boolean;
+  edgeReady: boolean;
+  cacheWritable: boolean;
+  provider: string;
+  requiresKey: false;
+}
+
+export async function fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  const res = await fetch(apiUrl("health"), { signal });
   if (!res.ok) throw await parseError(res);
-  return (await res.json()) as { ok: boolean; azureConfigured: boolean; region: string };
+  return (await res.json()) as HealthResponse;
 }
 
 export async function fetchVoices(signal?: AbortSignal): Promise<VoicesResponse> {
-  const res = await fetch("/api/tts/voices", { signal });
+  const res = await fetch(apiUrl("voices"), { signal });
   if (!res.ok) throw await parseError(res);
   return (await res.json()) as VoicesResponse;
 }
 
 export async function synthesize(req: SynthesizeRequest, signal?: AbortSignal): Promise<Blob> {
-  const res = await fetch("/api/tts/synthesize", {
+  const res = await fetch(apiUrl("synthesize"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),
@@ -47,10 +56,10 @@ export async function synthesize(req: SynthesizeRequest, signal?: AbortSignal): 
 }
 
 export async function batchExport(
-  payload: { chunks: string[]; voice: string; format?: "mp3" | "wav"; rate?: number; pitch?: number; volume?: number; style?: string; styleDegree?: number },
+  payload: { chunks: string[]; voice: string; format?: "mp3"; rate?: number; pitch?: number; volume?: number },
   signal?: AbortSignal,
 ): Promise<Blob> {
-  const res = await fetch("/api/tts/batch-export", {
+  const res = await fetch(apiUrl("batch-export"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

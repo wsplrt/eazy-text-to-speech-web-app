@@ -1,4 +1,4 @@
-# ---- Win98 Speech Studio: single production image ----
+# ---- Legacy Node image (PHP shared hosting does not use Docker) ----
 # Build:  docker build -t win98-speech-studio .
 # Run:    docker run --rm -p 3000:3000 -e AZURE_SPEECH_KEY=... -e AZURE_SPEECH_REGION=eastus win98-speech-studio
 
@@ -9,7 +9,7 @@ COPY package.json package-lock.json* ./
 RUN npm install --no-audit --no-fund
 COPY . .
 # prepare-assets downloads the closest available XP-era UI assets into dist/win98-assets/
-RUN npm run build
+RUN npm run build:node
 
 # Stage 2: production runtime (no dev deps, no sources)
 FROM node:22-alpine AS runtime

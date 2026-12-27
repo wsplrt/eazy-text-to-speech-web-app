@@ -1,4 +1,4 @@
-import { SVG_FALLBACK } from "./windows.js";
+import { assetUrl, SVG_FALLBACK } from "./windows.js";
 
 export type DialogKind = "error" | "warning" | "info";
 
@@ -33,13 +33,13 @@ export function showMessage(kind: DialogKind, message: string, title?: string): 
     backdrop.innerHTML = `
       <section class="win dlg" role="alertdialog" aria-label="${escapeHtml(titleText)}">
         <div class="win-titlebar">
-          <img src="/win98-assets/${ICONS[kind]}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("!")}'" alt="">
+          <img src="${assetUrl(ICONS[kind])}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("!")}'" alt="">
           <span class="title">${escapeHtml(titleText)}</span>
           <button class="win-btn" data-close>×</button>
         </div>
         <div class="win-body">
           <div class="dlg-msg">
-            <img src="/win98-assets/${ICONS[kind]}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("!")}'" alt="">
+            <img src="${assetUrl(ICONS[kind])}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("!")}'" alt="">
             <div style="white-space:pre-wrap">${escapeHtml(message)}</div>
           </div>
           <div class="dlg-actions"><button class="btn98 primary" data-close>OK</button></div>
@@ -80,7 +80,7 @@ export function showDialog(opts: {
   backdrop.innerHTML = `
     <section class="win dlg" role="dialog" aria-label="${escapeHtml(opts.title)}">
       <div class="win-titlebar">
-        <img src="/win98-assets/${escapeHtml(opts.icon ?? "icons/info.ico")}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("D")}'" alt="">
+        <img src="${assetUrl(opts.icon ?? "icons/info.ico")}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("D")}'" alt="">
         <span class="title">${escapeHtml(opts.title)}</span>
         <button class="win-btn" data-close>×</button>
       </div>

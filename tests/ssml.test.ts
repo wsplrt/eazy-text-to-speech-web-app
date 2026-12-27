@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildSsml, validateSsml, chunkText, resolveSsml, estimateDurationSec, escapeXml } from "../shared/ssml.js";
+import { buildSsml, buildEdgeSsml, validateSsml, chunkText, resolveSsml, estimateDurationSec, escapeXml, localeFromVoice } from "../shared/ssml.js";
 
 describe("SSML builder", () => {
   it("builds a valid speak document with prosody", () => {
@@ -27,6 +27,24 @@ describe("SSML builder", () => {
     expect(validateSsml(styled)).toBeNull();
     const plain = buildSsml("Hi", { voice: "en-US-AriaNeural", style: "general" });
     expect(plain).not.toContain("style=");
+  });
+
+  it("builds Edge Read Aloud SSML without legacy style extensions", () => {
+    const ssml = buildEdgeSsml("Hello & goodbye", { voice: "en-US-AriaNeural", rate: 0, pitch: 2, volume: 90, style: "cheerful", styleDegree: 2 });
+    expect(ssml).toContain("Microsoft Server Speech Text to Speech Voice (en-US, AriaNeural)");
+    expect(ssml).toContain('rate="+0%"');
+    expect(ssml).toContain('pitch="+200Hz"');
+    expect(ssml).toContain('volume="-10%"');
+    expect(ssml).toContain("Hello &amp; goodbye");
+    expect(ssml).not.toContain("mstts");
+    expect(ssml).not.toContain("styledegree");
+    expect(validateSsml(ssml)).toBeNull();
+  });
+
+  it("derives Edge locales from short, script, and long voice names", () => {
+    expect(localeFromVoice("en-US-AriaNeural")).toBe("en-US");
+    expect(localeFromVoice("az-Latn-AZ-AvaNeural")).toBe("az-Latn-AZ");
+    expect(localeFromVoice("Microsoft Server Speech Text to Speech Voice (zh-CN, XiaoxiaoNeural)")).toBe("zh-CN");
   });
 
   it("validates user SSML", () => {

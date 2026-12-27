@@ -1,114 +1,143 @@
-# Win98 Speech Studio
+# Win98 Speech Studio — Edge + PHP 8.4
 
-All-in-one **Text-to-Speech studio in Windows 98 style** — one Node.js service, one port, one deploy.
-The same server serves the built frontend **and** proxies the **official Microsoft Azure AI Speech**
-REST API, so your subscription key never reaches the browser.
+**Win98 Speech Studio** is a Windows 98–style Text-to-Speech studio for ordinary
+Apache shared hosting. The production artifact contains a static Vite frontend
+and a self-contained **PHP 8.4** backend for **Edge Neural TTS (Free / No Key)**.
+It uses Microsoft Edge Read Aloud and requires **no API key, region, account,
+card, SSH, Node.js, Express, Docker, Composer, or reverse proxy on the host**.
 
-- Voice catalog with search, language/gender/Neural/HD/style filters, favorites & history (localStorage)
-- Plain Text ⇄ SSML editor with tag insertion, phrase presets, char/byte/duration counters
-- Rate / Pitch / Volume / style / styledegree, MP3 & WAV output
-- Chunked playback with progress + `AbortController` cancel, A/B voice compare, IndexedDB audio cache
-- Server-side batch export (merged WAV/MP3), server audio cache, per-IP rate limiting
-- Win98 desktop: draggable windows, taskbar, Start menu, tray clock + Azure status, classic dialogs
+- Windows 98 desktop, windows, menus, taskbar, tray/clock, player and dialogs
+- Voice catalog with search, language/gender/Neural/HD filters, favorites and
+  history in `localStorage`; unsupported voices are hidden
+- Plain Text ⇄ SSML editor, tag insertion, phrase presets and counters
+- Rate / Pitch / Volume controls and MP3 output; legacy Azure style/degree
+  controls are disabled and incoming style markup is removed during conversion
+- Chunked playback, progress, `AbortController`, A/B compare and IndexedDB cache
+- Server-side batch export, SHA-256 disk audio cache, file/IP rate limiting and
+  safe JSON errors without internal paths
+- Local `bartekl1/windows-ui-assets` assets with manifest and SVG/CSS fallbacks
 
-## Quick start (local)
+## Build the hosting archive
+
+Node.js and npm are needed **only on the development machine** to run the
+frontend/asset build. PHP is needed on the hosting, not in the Node build
+container.
 
 ```bash
-cp .env.example .env        # then fill AZURE_SPEECH_KEY / AZURE_SPEECH_REGION
 npm install
-npm run build               # assets + client + server -> dist/
-npm start                   # http://localhost:3000
+npm run build          # alias for the PHP + static release archives
+# or explicitly:
+npm run build:php-zip
 ```
 
-Dev mode (hot reload, Vite proxy to the API):
+The command runs `tsc --noEmit`, builds the Vite frontend, prepares the assets,
+creates a clean allowlist release folder, and verifies the archives:
 
-```bash
-npm run dev                 # API on :3000, client on :5173
+```text
+release/win98-speech-studio-edge-php.zip
+release/win98-speech-studio-edge-php.tar.gz
 ```
 
-## Docker (one container)
+Identical copies are also written to `dist/` and to the repository root:
 
-```bash
-cp .env.example .env        # set AZURE_SPEECH_KEY / AZURE_SPEECH_REGION
-docker compose up --build   # http://localhost:3000
+```text
+win98-speech-studio-edge-php.zip
+win98-speech-studio-edge-php.tar.gz
 ```
 
-Or without Compose:
+The unpacked release is in `release/php/`. It contains the static frontend,
+`api/tts.php`, the self-contained `api/edge-tts.php`, third-party license
+notices, `cache/.gitkeep`, `.htaccess`, and `DEPLOY_PHP.md` (plus asset files).
+It does not contain `node_modules`, `.git`, `src`, `server`, `tests`, or any
+`.env` file. For a release folder without archives, use
+`npm run build:php-release`.
 
-```bash
-docker build -t win98-speech-studio .
-docker run --rm -p 3000:3000 \
-  -e AZURE_SPEECH_KEY=... -e AZURE_SPEECH_REGION=eastus \
-  win98-speech-studio
-```
+The older Node/Express implementation remains only for compatibility with the
+original development/tests (`npm run build:node` and `npm run start:node`); it is
+not used by the PHP hosting artifact.
 
-## Deploy to a VPS / PaaS
+## Reg.ru / ispmanager deployment
 
-The app is a single process (`node dist/server/index.js`). Point your platform at the
-container or run the build output directly:
+Follow [`php/DEPLOY_PHP.md`](php/DEPLOY_PHP.md), or use this short checklist:
 
-- **Render / Railway / Fly.io**: deploy the `Dockerfile`, set `AZURE_SPEECH_KEY` and
-  `AZURE_SPEECH_REGION`, expose port `3000` (or `$PORT`).
-- **VPS (systemd / pm2)**:
+1. Create a website and select **PHP 8.4 FastCGI**. Leave **Reverse proxy**
+   disabled; there is no Node backend to proxy to.
+2. Unpack `win98-speech-studio-edge-php.zip` into the website root, so
+   `index.html` and `api/` are directly in that root.
+3. Make `cache/` writable by the PHP user. Keep `.htaccess` in the root and
+   enable `mod_rewrite` if your panel provides that option.
+4. Do **not** create a `.env` file. No credentials or region are needed.
+5. Open the site and check **Connection / Diagnostics**. The tray should show
+   **Edge Neural TTS (Free / No Key)**.
 
-```bash
-npm ci && npm run build
-PORT=3000 node dist/server/index.js   # or: pm2 start dist/server/index.js --name speech-studio
-```
+The `.htaccess` returns `403` for `cache/`, `.env*`, VCS data, and the internal
+PHP client; serves existing files; executes `api/tts.php`; and falls back to
+`index.html` for SPA routes. Relative frontend URLs also work in a subfolder;
+open subfolder URLs with a trailing slash.
 
-No backend URL needs to be configured on the frontend — it always calls same-origin
-`/api/tts/*`. Set `CORS_ORIGIN` only if you intentionally host the UI elsewhere.
+## PHP endpoint
 
-## Configuration (`.env`)
+All browser requests go to the same origin, relative to the site directory:
 
-| Variable | Default | Meaning |
+| Method | URL | Purpose |
 |---|---|---|
-| `PORT` | `3000` | Listen port |
-| `HOST` | `0.0.0.0` | Listen host |
-| `AZURE_SPEECH_KEY` | — | Azure Speech key (server-only) |
-| `AZURE_SPEECH_REGION` | `eastus` | Azure region, e.g. `eastus`, `westeurope` |
-| `CACHE_DIR` | `./data/cache` | Server cache (voices + audio) |
-| `VOICES_CACHE_TTL_SEC` | `21600` | Voices list cache TTL |
-| `RATE_LIMIT_RPM` | `30` | Requests/min per IP |
-| `MAX_TEXT_CHARS` | `5000` | Max text length per request |
-| `MAX_BODY_BYTES` | `262144` | Max JSON body size |
-| `CORS_ORIGIN` | *(empty)* | Comma-separated extra origins (optional) |
-| `TRUST_PROXY` | `1` | Set to `0` only for direct exposure without a trusted reverse proxy |
+| `GET` | `api/tts.php?action=health` | Edge runtime readiness and cache writability |
+| `GET` | `api/tts.php?action=voices` | Edge voices, 12–24-hour disk cache, `STALE`/offline fallback |
+| `POST` | `api/tts.php?action=synthesize` | JSON text/converted SSML → `audio/mpeg`; also used for each client chunk |
+| `POST` | `api/tts.php?action=batch-export` | 1–50 chunks merged into one MP3 |
 
-## API (same origin)
+`api/tts.php` does not read `.env` and has no mandatory credentials. Voices
+responses normalize Edge's fields to camelCase (`shortName`, `locale`, `gender`,
+`voiceType`, `styleList`, `supported`). The default voice-cache TTL is 24 hours
+and is clamped to 12–24 hours. Audio is cached by SHA-256 of the complete
+converted SSML and Edge output format. Successful responses include the correct
+`Content-Type: audio/mpeg`, `Content-Length`, and `X-Cache: MISS` → `HIT`.
 
-| Method | Route | Description |
-|---|---|---|
-| `GET` | `/health` | Liveness + Azure config status |
-| `GET` | `/api/tts/voices` | Voice list (cached; offline fallback subset) |
-| `POST` | `/api/tts/synthesize` | SSML/text → `audio/mpeg` or `audio/wav` |
-| `POST` | `/api/tts/batch-export` | Chunked synthesis → one merged file |
+Optional environment variables are `TTS_CACHE_DIR`, `TTS_VOICES_TTL_SEC`,
+`TTS_RATE_LIMIT_RPM`, `TTS_MAX_TEXT_CHARS`, `TTS_MAX_BODY_BYTES`,
+`TTS_CONNECT_TIMEOUT_SEC`, and `TTS_RECEIVE_TIMEOUT_SEC`. Defaults are a
+writable `cache/` directory, 30 requests/minute/IP, 5,000 characters per
+text/chunk, and a 256 KiB JSON body. If Edge is unreachable, an expired voice
+cache is returned as `STALE`; without a cache, a small offline list is used.
 
-Synthesis example:
+## Local development
 
-```bash
-curl -X POST localhost:3000/api/tts/synthesize \
-  -H 'Content-Type: application/json' \
-  -d '{"text":"Hello from Win98!","voice":"en-US-AriaNeural","format":"mp3","rate":10}' \
-  -o speech.mp3
-```
+With PHP available, `npm run dev` starts the PHP built-in server on port `8000`
+and Vite on port `5173`. The Vite proxy forwards `/api` and `/win98-assets` to
+PHP. This is only a development convenience; Apache + PHP-FastCGI is the
+production target.
 
-## Win98 assets
-
-`scripts/prepare-assets.mjs` downloads UI assets from
-[bartekl1/windows-ui-assets](https://github.com/bartekl1/windows-ui-assets) into
-`dist/win98-assets/` and writes `asset-manifest.json`. Note: the upstream repo
-contains **Windows XP–11** assets only (no Win98), so the XP set is used as the
-closest match; any missing file gets a generated SVG fallback and the build
-never fails on network errors. The manifest records the upstream license metadata;
-the repository currently declares no license, so verify redistribution terms before
-publishing the assets. Without an Azure key the app still starts and serves the
-offline voice catalog; real synthesis requires `AZURE_SPEECH_KEY`.
-
-## Tests & checks
+## Checks
 
 ```bash
-npm run typecheck   # tsc --noEmit
-npm test            # SSML, voices, audio merging, API routes (Azure mocked), API protections
-npm run build       # full production bundle
+npm run typecheck
+npm test                 # shared and legacy Node tests
+npm run build:php-zip
+php tests/php-edge-test.php   # when native PHP 8.4 is available
+php -l api/tts.php
+php -l api/edge-tts.php
 ```
+
+The offline PHP suite covers Sec-MS-GEC v2 known-answer vectors, voice
+normalization, SSML conversion/validation, MP3 cache `MISS` → `HIT`, voice
+cache/`STALE`/fallback, and related validation. In this environment the suite
+was also run with PHP 8.4 WASM. The release builder runs native `php -l`
+ automatically when `php` is available, checks archive CRCs/readability, and rejects
+environment files, secrets, VCS data, dependencies, source directories, and
+tests.
+
+## Assets and third-party notices
+
+`scripts/prepare-assets.mjs` downloads a selective set of UI assets from
+[bartekl1/windows-ui-assets](https://github.com/bartekl1/windows-ui-assets)
+into `dist/win98-assets/` and writes `asset-manifest.json`. The upstream
+repository contains Windows XP–11 assets, not a Windows 98 set, so XP is used
+as the closest match. Missing files receive generated SVG/CSS fallbacks and
+never break the build. The manifest records license metadata; the upstream
+repository currently declares no license, so verify redistribution terms
+before publishing the assets.
+
+See [`api/THIRD_PARTY_NOTICES.md`](api/THIRD_PARTY_NOTICES.md) and
+`api/licenses/` for the MsEdgeTTS MIT notice and the edge-tts protocol/license
+reference. Edge Read Aloud is an unofficial browser service, not an official
+Azure Speech API; Microsoft may change or rate-limit it.

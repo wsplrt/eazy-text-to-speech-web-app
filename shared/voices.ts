@@ -1,9 +1,9 @@
 import type { Voice } from "./types.js";
 
 /**
- * Offline fallback voice list (subset of Microsoft voices) used when the
- * Azure voices endpoint is unreachable or no key is configured.
- * These short names are valid for the official synthesis endpoint.
+ * Offline fallback voice list (subset of Microsoft voices) used by the
+ * legacy Node development server when its voice endpoint is unavailable.
+ * The PHP Edge endpoint has its own fallback list.
  */
 export const FALLBACK_VOICES: Voice[] = [
   { name: "en-US-AriaNeural", shortName: "en-US-AriaNeural", locale: "en-US", gender: "Female", voiceType: "Neural", styleList: ["general", "cheerful", "sad", "whispering", "excited", "friendly", "hopeful", "narration-relaxed", "newscast", "customerservice"] },
@@ -56,6 +56,7 @@ export function filterVoices(voices: Voice[], f: VoiceFilter): Voice[] {
   const q = (f.query ?? "").trim().toLowerCase();
   const favs = f.favoriteIds ? new Set(f.favoriteIds) : null;
   return voices.filter((v) => {
+    if (v.supported === false) return false;
     if (f.favoritesOnly && (!favs || !favs.has(v.shortName))) return false;
     if (f.locale && !(v.locale === f.locale || v.locale.startsWith(f.locale + "-"))) return false;
     if (f.gender && v.gender !== f.gender) return false;

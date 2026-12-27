@@ -41,6 +41,11 @@ describe("voice filtering", () => {
     expect(filterVoices(hd, { voiceType: "Standard" })).toHaveLength(0);
   });
 
+  it("hides voices that the Edge client cannot use", () => {
+    const unsupported = { ...FALLBACK_VOICES[0], shortName: "en-US-StandardVoice", supported: false };
+    expect(filterVoices([unsupported, FALLBACK_VOICES[1]], {})).toHaveLength(1);
+  });
+
   it("lists locales and styles", () => {
     expect(listLocales(FALLBACK_VOICES)).toContain("en-US");
     expect(listStyles(FALLBACK_VOICES)).toContain("cheerful");

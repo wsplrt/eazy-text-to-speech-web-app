@@ -45,7 +45,13 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-/** Merge MP3 streams directly and PCM WAV files at the RIFF/data-chunk level. */
+/** Merge Edge MP3 chunks without invoking the legacy WAV parser. */
+export async function mergeEdgeAudioBlobs(blobs: Blob[]): Promise<Blob> {
+  if (blobs.length === 0) return new Blob([], { type: "audio/mpeg" });
+  return new Blob(blobs, { type: "audio/mpeg" });
+}
+
+/** Legacy Node/WAV helper retained for compatibility; Edge UI uses the function above. */
 export async function mergeAudioBlobs(blobs: Blob[], format: AudioFormat): Promise<Blob> {
   if (blobs.length === 0) return new Blob([], { type: format === "mp3" ? "audio/mpeg" : "audio/wav" });
   if (format === "mp3" || blobs.length === 1) return new Blob(blobs, { type: blobs[0].type });

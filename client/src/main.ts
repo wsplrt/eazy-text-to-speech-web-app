@@ -1,11 +1,11 @@
 import "./win98.css";
-import { createWindow, getWindow, focusWindow, SVG_FALLBACK } from "./windows.js";
+import { createWindow, getWindow, focusWindow, assetUrl, SVG_FALLBACK } from "./windows.js";
 import { showError, showWarning, showInfo, showDialog, escapeHtml } from "./dialogs.js";
 import { fetchHealth, fetchVoices, synthesize, batchExport, idbGet, idbSet, downloadBlob, ApiError } from "./api.js";
-import { mergeAudioBlobs } from "./audio.js";
-import { buildSsml, chunkText, estimateDurationSec, breakTag, wrapProsody, emphasisTag, validateSsml, escapeXml } from "../../shared/ssml.js";
-import { filterVoices, listLocales, listStyles, isNeural, isHD } from "../../shared/voices.js";
-import type { Voice, AudioFormat } from "../../shared/types.js";
+import { mergeEdgeAudioBlobs } from "./audio.js";
+import { buildEdgeSsml, chunkText, estimateDurationSec, breakTag, wrapProsody, emphasisTag, validateSsml, escapeXml } from "../../shared/ssml.js";
+import { filterVoices, listLocales, isNeural, isHD } from "../../shared/voices.js";
+import type { Voice } from "../../shared/types.js";
 
 /* ================= state ================= */
 function storedArray(key: string): string[] {
@@ -24,7 +24,7 @@ const state = {
   favorites: new Set<string>(storedArray("w98.favorites")),
   history: storedArray("w98.history"),
   mode: (localStorage.getItem("w98.mode") ?? "classic") as "classic" | "multi",
-  format: "mp3" as AudioFormat,
+  format: "mp3" as const,
   tab: "plain" as "plain" | "ssml",
   abort: null as AbortController | null,
   lastBlob: null as Blob | null,
@@ -66,7 +66,7 @@ function buildDesktop() {
   for (const d of defs) {
     const b = document.createElement("button");
     b.className = "desk-icon";
-    b.innerHTML = `<img src="/win98-assets/${d.icon}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("I")}'" alt=""><span>${d.label}</span>`;
+    b.innerHTML = `<img src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("I")}'" alt=""><span>${d.label}</span>`;
     b.addEventListener("dblclick", d.action);
     b.addEventListener("click", d.action);
     icons.appendChild(b);
@@ -88,7 +88,7 @@ function buildDesktop() {
     { icon: "icons/settings.ico", label: "Connection / Diagnostics", action: () => openDiagnostics() },
     { icon: "icons/info.ico", label: "About", action: () => openAbout() },
   ];
-  menu.innerHTML = items.map((i, idx) => `<button data-i="${idx}"><img src="/win98-assets/${i.icon}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("S")}'" alt="">${i.label}</button>`).join("");
+  menu.innerHTML = items.map((i, idx) => `<button data-i="${idx}"><img src="${assetUrl(i.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("S")}'" alt="">${i.label}</button>`).join("");
   menu.querySelectorAll("button").forEach((b) => {
     b.addEventListener("click", () => {
       menu.classList.remove("open");
@@ -109,16 +109,16 @@ function buildDesktop() {
 }
 
 async function refreshHealth() {
-  const dot = document.querySelector("#tray-azure .dot") as HTMLElement;
-  const label = document.getElementById("tray-azure")!;
+  const dot = document.querySelector("#tray-edge .dot") as HTMLElement;
+  const label = document.getElementById("tray-edge")!;
   try {
     const h = await fetchHealth();
-    dot.className = `dot ${h.azureConfigured ? "ok" : "bad"}`;
-    label.lastChild!.textContent = h.azureConfigured ? ` Azure: ${h.region}` : " Azure: no key";
-    label.title = h.azureConfigured ? "Azure Speech is configured" : "Set AZURE_SPEECH_KEY / AZURE_SPEECH_REGION on the server";
+    dot.className = `dot ${h.ok ? "ok" : "bad"}`;
+    label.lastChild!.textContent = h.ok ? " Edge Neural TTS (Free / No Key)" : " Edge: check cache/runtime";
+    label.title = h.ok ? "Microsoft Edge Read Aloud; no API key or account required" : "Edge runtime or cache is not ready";
   } catch {
     dot.className = "dot unknown";
-    label.lastChild!.textContent = " Azure: ?";
+    label.lastChild!.textContent = " Edge: ?";
   }
 }
 
@@ -146,11 +146,11 @@ function buildMainWindow() {
           <fieldset>
             <legend>Voice Catalog</legend>
             <div class="filters">
-              <input type="search" id="f-query" placeholder="Search name/style…" />
+              <input type="search" id="f-query" placeholder="Search voices…" />
               <select id="f-locale"><option value="">All languages</option></select>
               <select id="f-gender"><option value="">All genders</option><option>Female</option><option>Male</option></select>
               <select id="f-type"><option value="all">Neural + HD + Standard</option><option value="Neural">Neural only</option><option value="HD">HD only</option><option value="Standard">Standard only</option></select>
-              <select id="f-style"><option value="general">All styles</option></select>
+              <select id="f-style" disabled title="Edge does not expose legacy speaking styles"><option value="general">Styles unavailable</option></select>
               <label><input type="checkbox" id="f-fav" /> Favorites only</label>
             </div>
             <select id="f-history" title="Recent voices" aria-label="Recent voices"><option value="">Recent voices</option></select>
@@ -179,9 +179,9 @@ function buildMainWindow() {
               <span class="p">Rate <input type="range" id="p-rate" min="-100" max="100" value="0" /> <output id="o-rate">0%</output></span>
               <span class="p">Pitch <input type="range" id="p-pitch" min="-50" max="50" value="0" /> <output id="o-pitch">0st</output></span>
               <span class="p">Volume <input type="range" id="p-volume" min="0" max="100" value="100" /> <output id="o-volume">100%</output></span>
-              <span class="p">Style <select id="p-style"><option value="general">general</option></select></span>
-              <span class="p">Degree <input type="range" id="p-degree" min="0.01" max="2" step="0.01" value="1" /> <output id="o-degree">1</output></span>
-              <span class="p">Format <select id="p-format"><option value="mp3">MP3</option><option value="wav">WAV (riff)</option></select></span>
+              <span class="p">Style <select id="p-style" disabled title="Legacy speaking styles are not used by Edge"><option value="general">general</option></select></span>
+              <span class="p">Degree <input type="range" id="p-degree" min="0.01" max="2" step="0.01" value="1" disabled /> <output id="o-degree">1</output></span>
+              <span class="p">Format <select id="p-format"><option value="mp3">MP3 (Edge)</option></select></span>
             </div>
           </fieldset>
           <div class="player">
@@ -268,7 +268,7 @@ function buildToolbar(winEl: HTMLElement) {
   const tb = winEl.querySelector("#toolbar")!;
   const defs = [
     { icon: "icons/new.ico", label: "New", action: () => setEditorText("") },
-    { icon: "icons/open.ico", label: "Load sample", action: () => setEditorText("Welcome to Win98 Speech Studio. This is a sample text. Try changing the voice, the rate, and the style!") },
+    { icon: "icons/open.ico", label: "Load sample", action: () => setEditorText("Welcome to Win98 Speech Studio. This is a sample text. Try changing the voice, rate, pitch, and volume!") },
     { icon: "icons/save.ico", label: "Download", action: () => downloadLast() },
     { icon: "icons/play.ico", label: "Speak", action: () => speak() },
     { icon: "icons/stop.ico", label: "Stop", action: () => stopSpeak() },
@@ -281,7 +281,7 @@ function buildToolbar(winEl: HTMLElement) {
     const b = document.createElement("button");
     b.className = "tool-btn";
     b.title = d.label;
-    b.innerHTML = `<img src="/win98-assets/${d.icon}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("T")}'" alt="">${d.label}`;
+    b.innerHTML = `<img src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("T")}'" alt="">${d.label}`;
     b.addEventListener("click", d.action);
     tb.appendChild(b);
   }
@@ -315,16 +315,19 @@ async function loadVoices() {
   try {
     const res = await fetchVoices();
     state.voices = res.voices;
+    const supportedVoices = res.voices.filter((voice) => voice.supported !== false);
+    if (supportedVoices.length > 0 && !supportedVoices.some((voice) => voice.shortName === state.selectedVoice)) {
+      state.selectedVoice = supportedVoices[0].shortName;
+      const selectedStatus = document.getElementById("st-voice");
+      if (selectedStatus) selectedStatus.textContent = `Voice: ${state.selectedVoice}`;
+    }
     setStatus(`Voices: ${res.count} (source: ${res.source})`);
     const localeSel = document.getElementById("f-locale") as HTMLSelectElement;
     const cur = localeSel.value;
-    localeSel.innerHTML = `<option value="">All languages</option>` + listLocales(res.voices).map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join("");
+    localeSel.innerHTML = `<option value="">All languages</option>` + listLocales(supportedVoices).map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join("");
     localeSel.value = cur;
-    const styleSel = document.getElementById("f-style") as HTMLSelectElement;
-    const pStyle = document.getElementById("p-style") as HTMLSelectElement;
-    const styles = listStyles(res.voices);
-    styleSel.innerHTML = `<option value="general">All styles</option>` + styles.filter((s) => s !== "general").map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
-    pStyle.innerHTML = styles.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+    // Edge voices do not carry legacy style lists. Keep the old controls
+    // visible but disabled rather than offering styles that cannot synthesize.
     syncStyleOptions();
     renderHistory();
     renderVoices();
@@ -336,12 +339,19 @@ async function loadVoices() {
 
 function syncStyleOptions(): void {
   const select = document.getElementById("p-style") as HTMLSelectElement | null;
-  if (!select) return;
-  const selected = state.voices.find((v) => v.shortName === state.selectedVoice);
-  const styles = ["general", ...(selected?.styleList ?? []).filter((s) => s !== "general")];
-  const previous = select.value;
-  select.innerHTML = [...new Set(styles)].map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
-  select.value = styles.includes(previous) ? previous : "general";
+  const degree = document.getElementById("p-degree") as HTMLInputElement | null;
+  if (select) {
+    select.innerHTML = '<option value="general">general</option>';
+    select.value = "general";
+    select.disabled = true;
+  }
+  if (degree) degree.disabled = true;
+  const filter = document.getElementById("f-style") as HTMLSelectElement | null;
+  if (filter) {
+    filter.innerHTML = '<option value="general">Styles unavailable</option>';
+    filter.value = "general";
+    filter.disabled = true;
+  }
 }
 
 function currentFilter() {
@@ -393,6 +403,11 @@ function renderHistory(): void {
 }
 
 function selectVoice(shortName: string) {
+  const selected = state.voices.find((voice) => voice.shortName === shortName);
+  if (selected?.supported === false) {
+    flash(`Voice is not supported by Edge: ${shortName}`);
+    return;
+  }
   state.selectedVoice = shortName;
   state.history = [shortName, ...state.history.filter((h) => h !== shortName)].slice(0, 20);
   savePrefs();
@@ -418,7 +433,7 @@ function editorEl(): HTMLTextAreaElement {
 function setEditorText(t: string) {
   // Presets and New always start from plain text, even while the SSML tab is
   // active. Empty input clears the editor in either mode.
-  editorEl().value = state.tab === "ssml" && t ? buildSsml(t, { voice: state.selectedVoice, ...paramsForVoice(state.selectedVoice) }) : t;
+  editorEl().value = state.tab === "ssml" && t ? buildEdgeSsml(t, { voice: state.selectedVoice, ...paramsForVoice(state.selectedVoice) }) : t;
   updateCounters();
 }
 
@@ -445,7 +460,7 @@ function switchTab(next: "plain" | "ssml"): void {
   if (next === state.tab) return;
   const el = editorEl();
   if (next === "ssml") {
-    el.value = buildSsml(el.value, { voice: state.selectedVoice, ...paramsForVoice(state.selectedVoice) });
+    el.value = buildEdgeSsml(el.value, { voice: state.selectedVoice, ...paramsForVoice(state.selectedVoice) });
   } else {
     el.value = ssmlToPlain(el.value);
   }
@@ -478,24 +493,19 @@ function getParams() {
     rate: Number((document.getElementById("p-rate") as HTMLInputElement).value),
     pitch: Number((document.getElementById("p-pitch") as HTMLInputElement).value),
     volume: Number((document.getElementById("p-volume") as HTMLInputElement).value),
-    style: (document.getElementById("p-style") as HTMLSelectElement).value,
-    styleDegree: Number((document.getElementById("p-degree") as HTMLInputElement).value),
-    format: (document.getElementById("p-format") as HTMLSelectElement).value as AudioFormat,
+    format: "mp3" as const,
   };
 }
 function paramsForVoice(voiceName: string) {
-  const params = getParams();
-  const voice = state.voices.find((v) => v.shortName === voiceName);
-  // Unknown voices and voices without a style list safely fall back to the
-  // neutral style instead of sending an unsupported style to Azure.
-  const style = params.style === "general" || (voice?.styleList?.includes(params.style) ?? false) ? params.style : "general";
-  return { ...params, style };
+  // Keep the voice argument for call-site symmetry; Edge needs no style fallback.
+  void voiceName;
+  return getParams();
 }
 
 function currentSsml(): string {
   const p = paramsForVoice(state.selectedVoice);
   if (state.tab === "ssml") return editorEl().value;
-  return buildSsml(editorEl().value, { voice: state.selectedVoice, ...p });
+  return buildEdgeSsml(editorEl().value, { voice: state.selectedVoice, ...p });
 }
 function updateCounters() {
   const el = document.getElementById("counters");
@@ -699,7 +709,7 @@ async function speak(preview = false) {
       if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
       progress.value = Math.round((i / chunks.length) * 100);
       setStatus(`Synthesizing chunk ${i + 1}/${chunks.length}…`);
-      const ssml = useSsml ? chunks[i] : buildSsml(chunks[i], { voice: state.selectedVoice, ...p });
+      const ssml = useSsml ? chunks[i] : buildEdgeSsml(chunks[i], { voice: state.selectedVoice, ...p });
       const cacheKey = `${state.selectedVoice}|${ssml}|${p.format}`;
       let blob = await idbGet(cacheKey);
       if (!blob) {
@@ -714,9 +724,9 @@ async function speak(preview = false) {
       }
     }
     progress.value = 100;
-    const merged = await mergeAudioBlobs(blobs, p.format);
+    const merged = await mergeEdgeAudioBlobs(blobs);
     state.lastBlob = merged;
-    state.lastFilename = `speech-${state.selectedVoice}.${p.format === "mp3" ? "mp3" : "wav"}`;
+    state.lastFilename = `speech-${state.selectedVoice}.mp3`;
     if (chunks.length === 1 && !preview) {
       await playBlob(audio, merged, ac.signal);
       if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
@@ -747,9 +757,10 @@ async function compareVoices() {
   }
   // A/B: speak the same short sample with current voice, then with the next voice in the list
   const sample = "This is an A B comparison sample. How do I sound?";
-  const idx = state.voices.findIndex((v) => v.shortName === state.selectedVoice);
-  const other = state.voices[(idx + 1) % Math.max(1, state.voices.length)];
-  if (!other || state.voices.length < 2) {
+  const supportedVoices = state.voices.filter((voice) => voice.supported !== false);
+  const idx = supportedVoices.findIndex((v) => v.shortName === state.selectedVoice);
+  const other = supportedVoices[(idx + 1) % Math.max(1, supportedVoices.length)];
+  if (!other || supportedVoices.length < 2) {
     await showWarning("Load at least two voices to compare them.");
     return;
   }
@@ -762,7 +773,7 @@ async function compareVoices() {
     for (const [label, voice] of [["A", state.selectedVoice], ["B", other.shortName]] as const) {
       if (ac.signal.aborted) break;
       setStatus(`Compare ${label}: ${voice}`);
-      const ssml = buildSsml(sample, { voice, ...paramsForVoice(voice) });
+      const ssml = buildEdgeSsml(sample, { voice, ...paramsForVoice(voice) });
       const blob = await synthesize({ ssml, voice, format: p.format }, ac.signal);
       await playBlob(audio, blob, ac.signal);
       if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
@@ -812,7 +823,7 @@ async function doBatchExport() {
   setStatus(`Batch export: ${chunks.length} chunk(s)…`);
   try {
     const blob = await batchExport({ chunks, voice: state.selectedVoice, ...p }, ac.signal);
-    downloadBlob(blob, `speech-batch-${state.selectedVoice}.${p.format === "mp3" ? "mp3" : "wav"}`);
+    downloadBlob(blob, `speech-batch-${state.selectedVoice}.mp3`);
     setStatus(`Batch export done — ${blob.size} bytes`);
   } catch (e) {
     if ((e as Error).name !== "AbortError") await showError(`Batch export failed: ${errText(e)}`);
@@ -851,14 +862,14 @@ function openAudioFormat() {
     icon: "icons/settings.ico",
     bodyHtml: `
       <dl class="kv">
-        <dt>Format</dt><dd>${p.format === "mp3" ? "MP3 (audio-16khz-32kbitrate-mono-mp3)" : "WAV / RIFF (riff-16khz-16bit-mono-pcm)"}</dd>
-        <dt>Sample rate</dt><dd>16 kHz</dd>
+        <dt>Format</dt><dd>MP3 (audio-24khz-48kbitrate-mono-mp3)</dd>
+        <dt>Sample rate</dt><dd>24 kHz</dd>
         <dt>Channels</dt><dd>Mono</dd>
         <dt>Voice</dt><dd>${escapeHtml(state.selectedVoice)}</dd>
-        <dt>Rate / Pitch / Vol</dt><dd>${p.rate}% / ${p.pitch}st / ${p.volume}%</dd>
-        <dt>Style</dt><dd>${escapeHtml(p.style)} (degree ${p.styleDegree})</dd>
+        <dt>Rate / Pitch / Volume</dt><dd>${p.rate}% / ${p.pitch}st / ${p.volume}%</dd>
+        <dt>Speaking styles</dt><dd>Not used by Edge; legacy style options are disabled</dd>
       </dl>
-      <p style="margin:4px 0">Change the format in the Synthesis Parameters panel, then press <b>Speak</b> again.</p>`,
+      <p style="margin:4px 0">Edge synthesis returns MP3. Press <b>Speak</b> to generate audio with the current voice and prosody.</p>`,
   });
 }
 
@@ -890,7 +901,7 @@ async function openDiagnostics() {
   let voicesText = "…";
   try {
     const h = await fetchHealth();
-    healthText = `ok=${h.ok} azureConfigured=${h.azureConfigured} region=${h.region}`;
+    healthText = `ok=${h.ok} edgeReady=${h.edgeReady} cacheWritable=${h.cacheWritable}`;
   } catch (e) {
     healthText = `health check failed: ${errText(e)}`;
   }
@@ -905,14 +916,14 @@ async function openDiagnostics() {
     icon: "icons/computer.ico",
     bodyHtml: `
       <dl class="kv">
-        <dt>Server</dt><dd>GET /health</dd>
+        <dt>Server</dt><dd>GET api/tts.php?action=health</dd>
         <dt>Health</dt><dd>${escapeHtml(healthText)}</dd>
         <dt>Voices</dt><dd>${escapeHtml(voicesText)}</dd>
         <dt>Selected voice</dt><dd>${escapeHtml(state.selectedVoice)}</dd>
         <dt>Favorites</dt><dd>${state.favorites.size} saved</dd>
         <dt>History</dt><dd>${state.history.length} entries</dd>
       </dl>
-      <p style="margin:4px 0">If Azure is not configured, set <code>AZURE_SPEECH_KEY</code> and <code>AZURE_SPEECH_REGION</code> on the server and restart it. The voice list falls back to an offline subset.</p>`,
+      <p style="margin:4px 0">Edge Read Aloud needs no API key or account. If synthesis is unavailable, check outbound HTTPS and writable <code>cache/</code> permissions. Cached voices remain available with the <code>STALE</code> source.</p>`,
   });
 }
 
@@ -922,12 +933,23 @@ function openAbout() {
     icon: "icons/info.ico",
     bodyHtml: `
       <p><b>Win98 Speech Studio</b> — all-in-one Text-to-Speech studio in Windows 98 style.</p>
-      <p>Powered by the official Microsoft Azure AI Speech REST API (voices list + SSML synthesis). The server keeps your key secret; the browser only talks to this app's own <code>/api/tts/*</code> routes.</p>
-      <p>UI assets: <code>bartekl1/windows-ui-assets</code> (Windows XP set used as the closest match — upstream has no Win98 assets). See <code>scripts/prepare-assets.mjs</code> and <code>dist/win98-assets/asset-manifest.json</code>.</p>`,
+      <p><b>Edge Neural TTS (Free / No Key)</b> — powered by Microsoft Edge Read Aloud through this app's own <code>api/tts.php</code> endpoint. No API key, account, or Node.js runtime is required. Text is sent to Microsoft's Edge service, whose unofficial protocol may change.</p>
+      <p>UI assets: <code>bartekl1/windows-ui-assets</code> (Windows XP set used as the closest match — upstream has no Win98 assets). See <code>scripts/prepare-assets.mjs</code> and <code>win98-assets/asset-manifest.json</code>.</p>`,
   });
 }
 
 /* ================= boot ================= */
+function hydrateStaticAssets(): void {
+  document.querySelectorAll<HTMLImageElement>("img[data-win98-asset]").forEach((img) => {
+    img.src = assetUrl(img.dataset.win98Asset ?? "");
+    img.onerror = () => {
+      img.onerror = null;
+      img.src = SVG_FALLBACK("S");
+    };
+  });
+}
+
+hydrateStaticAssets();
 buildDesktop();
 buildMainWindow();
 refreshHealth();

@@ -8,6 +8,8 @@ export interface Voice {
   styleList?: string[];
   displayName?: string;
   description?: string;
+  /** False when the name cannot be used by the Edge Read Aloud client. */
+  supported?: boolean;
 }
 
 export type AudioFormat = "mp3" | "wav";
@@ -27,7 +29,7 @@ export interface SynthesizeRequest {
 
 export interface VoicesResponse {
   voices: Voice[];
-  source: "azure" | "cache" | "fallback";
+  source: "edge" | "azure" | "cache" | "fallback" | "STALE";
   cachedAt?: string;
   count: number;
 }
