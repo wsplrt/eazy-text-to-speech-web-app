@@ -1,11 +1,13 @@
-/** Minimal Win98 window manager: drag, focus, minimize, maximize, taskbar. */
+/** Minimal window manager: drag, focus, minimize, maximize, taskbar. */
 import { appUrl } from "./paths.js";
+import { currentTheme } from "./theme.js";
 
 export interface WinHandle {
   el: HTMLElement;
   title: string;
   icon: string;
   restoreRect: { left: number; top: number; width: number; height: number } | null;
+  onClose?: () => void;
 }
 
 const windows = new Map<string, WinHandle>();
@@ -13,8 +15,9 @@ let zTop = 10;
 let activeId: string | null = null;
 
 export function assetUrl(logical: string): string {
-  // Prefer downloaded assets; the image onerror handlers provide SVG fallback.
-  return appUrl(`win98-assets/${logical.replace(/^\/+/, "")}`);
+  // Each theme has its own local manifest and asset directory. The image
+  // onerror handlers provide an SVG fallback if a download was unavailable.
+  return appUrl(`win98-assets/${currentTheme()}/${logical.replace(/^\/+/, "")}`);
 }
 
 export function iconOrFallback(logical: string, fallbackSvg: string): HTMLImageElement {
@@ -28,9 +31,11 @@ export function iconOrFallback(logical: string, fallbackSvg: string): HTMLImageE
   return img;
 }
 
+const FALLBACK_FACES = { win98: "#c0c0c0", xp: "#ece9d8", "7": "#dceeff", "10": "#f3f3f3" } as const;
+
 export const SVG_FALLBACK = (label: string) =>
   `data:image/svg+xml;utf8,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#c0c0c0"/><text x="8" y="12" font-size="9" text-anchor="middle" font-family="monospace">${label}</text></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="${FALLBACK_FACES[currentTheme()]}"/><text x="8" y="12" font-size="9" text-anchor="middle" font-family="monospace">${label}</text></svg>`,
   )}`;
 
 export function createWindow(opts: {
@@ -43,6 +48,7 @@ export function createWindow(opts: {
   top?: number;
   parent?: HTMLElement;
   maximized?: boolean;
+  onClose?: () => void;
 }): WinHandle {
   const desktop = opts.parent ?? document.getElementById("desktop")!;
   const el = document.createElement("section");
@@ -67,7 +73,7 @@ export function createWindow(opts: {
     <div class="win-statusbar"></div>`;
   desktop.appendChild(el);
 
-  const handle: WinHandle = { el, title: opts.title, icon, restoreRect: null };
+  const handle: WinHandle = { el, title: opts.title, icon, restoreRect: null, onClose: opts.onClose };
   windows.set(opts.id, handle);
   buildTaskButton(opts.id, handle);
 
@@ -173,10 +179,16 @@ export function toggleMaximize(id: string): void {
 export function closeWindow(id: string): void {
   const h = windows.get(id);
   if (!h) return;
-  h.el.remove();
-  document.querySelector(`.task-btn[data-win-id="${id}"]`)?.remove();
-  windows.delete(id);
-  if (activeId === id) activeId = null;
+  try {
+    // Give the owning feature a chance to persist and abort before its DOM is
+    // destroyed. A close must still complete if a feature callback fails.
+    h.onClose?.();
+  } finally {
+    h.el.remove();
+    document.querySelector(`.task-btn[data-win-id="${id}"]`)?.remove();
+    windows.delete(id);
+    if (activeId === id) activeId = null;
+  }
 }
 
 export function getWindow(id: string): WinHandle | undefined {

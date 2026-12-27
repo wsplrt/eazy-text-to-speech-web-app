@@ -2,7 +2,7 @@
   "name": "win98-speech-studio",
   "version": "1.0.0",
   "private": true,
-  "description": "Win98 Speech Studio — Edge Neural TTS (Free / No Key) in Windows 98 style",
+  "description": "Win98 Speech Studio — Edge Neural TTS in Windows 98 style",
   "type": "module",
   "scripts": {
     "prepare:assets": "node scripts/prepare-assets.mjs",

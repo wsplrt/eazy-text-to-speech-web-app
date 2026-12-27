@@ -74,6 +74,10 @@ function validateReleaseFiles(files) {
     "api/THIRD_PARTY_NOTICES.md",
     "cache/.gitkeep",
     "win98-assets/asset-manifest.json",
+    "win98-assets/win98/asset-manifest.json",
+    "win98-assets/xp/asset-manifest.json",
+    "win98-assets/7/asset-manifest.json",
+    "win98-assets/10/asset-manifest.json",
   ];
   for (const file of required) {
     if (!files.includes(file)) throw new Error(`Release is missing required file: ${file}`);
@@ -96,6 +100,38 @@ function validateReleaseFiles(files) {
     }
     if (segments.some((segment) => [".git", "node_modules", "src", "server", "tests"].includes(segment))) {
       throw new Error(`Refusing to package source/VCS directory: ${file}`);
+    }
+  }
+}
+
+async function validateThemeAssets(files) {
+  const themes = ["win98", "xp", "7", "10"];
+  const requiredPrefixes = ["icons/", "cursors/", "controls/", "sounds/", "frames/", "gradients/"];
+  const fileSet = new Set(files);
+  for (const theme of themes) {
+    const manifestPath = path.join(RELEASE, "win98-assets", theme, "asset-manifest.json");
+    let manifest;
+    try {
+      manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+    } catch (error) {
+      throw new Error(`Cannot read theme asset manifest ${theme}: ${error.message}`);
+    }
+    if (manifest.theme !== theme || !manifest.files || typeof manifest.files !== "object") {
+      throw new Error(`Invalid asset manifest for theme: ${theme}`);
+    }
+    const logicalFiles = Object.keys(manifest.files);
+    for (const prefix of requiredPrefixes) {
+      if (!logicalFiles.some((file) => file.startsWith(prefix))) {
+        throw new Error(`Theme ${theme} is missing ${prefix} assets`);
+      }
+    }
+    for (const [logical, entry] of Object.entries(manifest.files)) {
+      const relative = `win98-assets/${theme}/${logical}`;
+      if (entry.ok) {
+        if (!fileSet.has(relative)) throw new Error(`Theme ${theme} manifest references missing file: ${relative}`);
+      } else if (!entry.fallback || !fileSet.has(`win98-assets/${theme}/${entry.fallback}`)) {
+        throw new Error(`Theme ${theme} has no fallback for: ${relative}`);
+      }
     }
   }
 }
@@ -152,7 +188,9 @@ zip_path, tar_path, expected_json = sys.argv[1:4]
 expected = set(json.loads(expected_json))
 required = {'index.html', '.htaccess', 'DEPLOY_PHP.md',
             'api/tts.php', 'api/edge-tts.php', 'api/THIRD_PARTY_NOTICES.md',
-            'cache/.gitkeep', 'win98-assets/asset-manifest.json'}
+            'cache/.gitkeep', 'win98-assets/asset-manifest.json',
+            'win98-assets/win98/asset-manifest.json', 'win98-assets/xp/asset-manifest.json',
+            'win98-assets/7/asset-manifest.json', 'win98-assets/10/asset-manifest.json'}
 forbidden_dirs = {'.git', 'node_modules', 'src', 'server', 'tests'}
 secret_name = re.compile(r'(?:^|/)(?:id_rsa|id_dsa|id_ecdsa|id_ed25519|[.]ssh|[.]aws|[.]config)(?:/|$)')
 secret_ext = re.compile(r'[.](?:pem|key|p12|pfx|jks|keystore)$', re.I)
@@ -243,6 +281,7 @@ async function main() {
 
   const files = await listFiles(RELEASE);
   validateReleaseFiles(files);
+  await validateThemeAssets(files);
   console.log(`[php-release] clean release: ${files.length} files -> ${RELEASE}`);
   if (releaseOnly) {
     console.log(`[php-release] release-only mode; archives skipped`);

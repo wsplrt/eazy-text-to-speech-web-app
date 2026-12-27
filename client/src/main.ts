@@ -6,39 +6,83 @@ import { mergeEdgeAudioBlobs } from "./audio.js";
 import { buildEdgeSsml, chunkText, estimateDurationSec, breakTag, wrapProsody, emphasisTag, validateSsml, escapeXml } from "../../shared/ssml.js";
 import { filterVoices, listLocales, isNeural, isHD } from "../../shared/voices.js";
 import type { Voice } from "../../shared/types.js";
+import { applyTheme, currentTheme } from "./theme.js";
+import {
+  THEMES,
+  readStudioSnapshot,
+  readTheme,
+  writeStudioSnapshot,
+  type EditorTab,
+  type StudioFilters,
+  type StudioSnapshot,
+  type StorageLike,
+  type Theme,
+  type WindowMode,
+} from "./studio-state.js";
 
-/* ================= state ================= */
-function storedArray(key: string): string[] {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown;
-    return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  } catch {
-    return [];
-  }
+/* ================= persistent state ================= */
+function browserStorage(): StorageLike | undefined {
+  try { return typeof window !== "undefined" ? window.localStorage : undefined; } catch { return undefined; }
 }
 
+const initial = readStudioSnapshot(browserStorage());
 const state = {
-  voices: [] as Voice[],
-  selectedVoice: "en-US-AriaNeural",
-  compareVoice: "" as string,
-  favorites: new Set<string>(storedArray("w98.favorites")),
-  history: storedArray("w98.history"),
-  mode: (localStorage.getItem("w98.mode") ?? "classic") as "classic" | "multi",
+  voices: initial.voices as Voice[],
+  voiceSource: initial.voiceSource,
+  voiceCachedAt: initial.voiceCachedAt,
+  selectedVoice: initial.selectedVoice,
+  compareVoice: initial.compareVoice,
+  favorites: new Set<string>(initial.favorites),
+  history: initial.history,
+  mode: initial.mode as WindowMode,
+  filters: { ...initial.filters } as StudioFilters,
+  rate: initial.rate,
+  pitch: initial.pitch,
+  volume: initial.volume,
+  plainText: initial.plainText,
+  ssmlText: initial.ssmlText,
   format: "mp3" as const,
-  tab: "plain" as "plain" | "ssml",
+  tab: initial.tab as EditorTab,
   abort: null as AbortController | null,
+  voiceRequest: null as Promise<void> | null,
   lastBlob: null as Blob | null,
   lastFilename: "speech.mp3",
+  lastUrl: null as string | null,
 };
 
-function savePrefs() {
-  localStorage.setItem("w98.favorites", JSON.stringify([...state.favorites]));
-  localStorage.setItem("w98.history", JSON.stringify(state.history.slice(0, 20)));
-  localStorage.setItem("w98.mode", state.mode);
+function snapshot(): StudioSnapshot {
+  return {
+    version: 1,
+    voices: state.voices,
+    voiceSource: state.voiceSource,
+    voiceCachedAt: state.voiceCachedAt,
+    selectedVoice: state.selectedVoice,
+    compareVoice: state.compareVoice,
+    favorites: [...state.favorites],
+    history: state.history.slice(0, 20),
+    mode: state.mode,
+    filters: { ...state.filters },
+    rate: state.rate,
+    pitch: state.pitch,
+    volume: state.volume,
+    plainText: state.plainText,
+    ssmlText: state.ssmlText,
+    tab: state.tab,
+  };
+}
+
+function persistState(): void {
+  writeStudioSnapshot(browserStorage(), snapshot());
+}
+
+function savePrefs(): void {
+  captureUiState();
+  persistState();
 }
 
 function flash(msg: string) {
-  const el = document.getElementById("flash")!;
+  const el = document.getElementById("flash");
+  if (!el) return;
   el.textContent = msg;
   el.classList.add("show");
   setTimeout(() => el.classList.remove("show"), 3500);
@@ -50,10 +94,75 @@ function errText(e: unknown): string {
   return String(e);
 }
 
+/** Copy the live controls into the snapshot before a close or a re-render. */
+function captureUiState(): void {
+  if (!getWindow("main")) return;
+  const editor = document.getElementById("editor") as HTMLTextAreaElement | null;
+  if (editor) {
+    if (state.tab === "ssml") state.ssmlText = editor.value;
+    else state.plainText = editor.value;
+  }
+  const query = document.getElementById("f-query") as HTMLInputElement | null;
+  const locale = document.getElementById("f-locale") as HTMLSelectElement | null;
+  const gender = document.getElementById("f-gender") as HTMLSelectElement | null;
+  const voiceType = document.getElementById("f-type") as HTMLSelectElement | null;
+  const style = document.getElementById("f-style") as HTMLSelectElement | null;
+  const favoritesOnly = document.getElementById("f-fav") as HTMLInputElement | null;
+  if (query) state.filters.query = query.value;
+  if (locale) state.filters.locale = locale.value;
+  if (gender) state.filters.gender = gender.value;
+  if (voiceType) state.filters.voiceType = voiceType.value;
+  if (style) state.filters.style = style.value;
+  if (favoritesOnly) state.filters.favoritesOnly = favoritesOnly.checked;
+  const rate = document.getElementById("p-rate") as HTMLInputElement | null;
+  const pitch = document.getElementById("p-pitch") as HTMLInputElement | null;
+  const volume = document.getElementById("p-volume") as HTMLInputElement | null;
+  if (rate) state.rate = Number(rate.value);
+  if (pitch) state.pitch = Number(pitch.value);
+  if (volume) state.volume = Number(volume.value);
+}
+
+function refreshThemeAssets(): void {
+  const theme = currentTheme();
+  document.querySelectorAll<HTMLImageElement>("img").forEach((img) => {
+    let logical = img.dataset.win98Asset ?? "";
+    if (!logical) {
+      const src = img.getAttribute("src") ?? "";
+      const marker = "win98-assets/";
+      const at = src.indexOf(marker);
+      if (at < 0) return;
+      const rest = src.slice(at + marker.length);
+      const slash = rest.indexOf("/");
+      if (slash < 0) return;
+      // Discard the old theme directory, retaining icons/... or cursors/....
+      logical = rest.slice(slash + 1);
+    }
+    if (logical) {
+      img.onerror = () => {
+        img.onerror = null;
+        img.src = SVG_FALLBACK("S");
+      };
+      img.src = assetUrl(logical);
+    }
+  });
+  document.querySelectorAll<HTMLSelectElement>("#theme-select, #theme-dialog-select").forEach((select) => {
+    select.value = theme;
+  });
+}
+
+function changeTheme(theme: Theme): void {
+  // applyTheme emits the change event; the boot listener rebinds all images.
+  applyTheme(theme);
+  flash(`Theme: ${theme === "win98" ? "Windows 98" : theme === "xp" ? "Windows XP Luna" : theme === "7" ? "Windows 7 Aero" : "Windows 10 Fluent"}`);
+}
+
 /* ================= desktop & taskbar ================= */
 function openMainWindow(): void {
   if (getWindow("main")) focusWindow("main");
-  else buildMainWindow();
+  else {
+    buildMainWindow();
+    void loadVoices();
+  }
 }
 
 function buildDesktop() {
@@ -66,7 +175,7 @@ function buildDesktop() {
   for (const d of defs) {
     const b = document.createElement("button");
     b.className = "desk-icon";
-    b.innerHTML = `<img src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("I")}'" alt=""><span>${d.label}</span>`;
+    b.innerHTML = `<img data-win98-asset="${d.icon}" src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("I")}'" alt=""><span>${d.label}</span>`;
     b.addEventListener("dblclick", d.action);
     b.addEventListener("click", d.action);
     icons.appendChild(b);
@@ -86,9 +195,10 @@ function buildDesktop() {
   const items = [
     { icon: "icons/speaker.ico", label: "Speech Studio", action: () => openMainWindow() },
     { icon: "icons/settings.ico", label: "Connection / Diagnostics", action: () => openDiagnostics() },
+    { icon: "icons/settings.ico", label: "Theme / Settings", action: () => openThemeSettings() },
     { icon: "icons/info.ico", label: "About", action: () => openAbout() },
   ];
-  menu.innerHTML = items.map((i, idx) => `<button data-i="${idx}"><img src="${assetUrl(i.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("S")}'" alt="">${i.label}</button>`).join("");
+  menu.innerHTML = items.map((i, idx) => `<button data-i="${idx}"><img data-win98-asset="${i.icon}" src="${assetUrl(i.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("S")}'" alt="">${i.label}</button>`).join("");
   menu.querySelectorAll("button").forEach((b) => {
     b.addEventListener("click", () => {
       menu.classList.remove("open");
@@ -109,16 +219,17 @@ function buildDesktop() {
 }
 
 async function refreshHealth() {
-  const dot = document.querySelector("#tray-edge .dot") as HTMLElement;
-  const label = document.getElementById("tray-edge")!;
+  const dot = document.querySelector("#tray-edge .dot") as HTMLElement | null;
+  const label = document.getElementById("tray-edge");
+  const text = document.getElementById("tray-edge-label");
   try {
     const h = await fetchHealth();
-    dot.className = `dot ${h.ok ? "ok" : "bad"}`;
-    label.lastChild!.textContent = h.ok ? " Edge Neural TTS (Free / No Key)" : " Edge: check cache/runtime";
-    label.title = h.ok ? "Microsoft Edge Read Aloud; no API key or account required" : "Edge runtime or cache is not ready";
+    if (dot) dot.className = `dot ${h.ok ? "ok" : "bad"}`;
+    if (text) text.textContent = h.ok ? "Edge Neural TTS" : "Edge: check cache/runtime";
+    if (label) label.title = h.ok ? "Microsoft Edge Read Aloud; no API key or account required" : "Edge runtime or cache is not ready";
   } catch {
-    dot.className = "dot unknown";
-    label.lastChild!.textContent = " Edge: ?";
+    if (dot) dot.className = "dot unknown";
+    if (text) text.textContent = "Edge: ?";
   }
 }
 
@@ -133,6 +244,7 @@ function buildMainWindow() {
     left: 12,
     top: 8,
     maximized: state.mode === "classic",
+    onClose: handleMainWindowClose,
   });
   const body = win.el.querySelector(".win-body") as HTMLElement;
   const status = win.el.querySelector(".win-statusbar") as HTMLElement;
@@ -196,14 +308,40 @@ function buildMainWindow() {
       </div>
     </div>`;
 
-  status.innerHTML = `<span class="status-panel" id="st-voice">Voice: ${escapeHtml(state.selectedVoice)}</span><span class="status-panel" id="st-msg" style="flex:1">Ready</span><span class="status-panel" id="st-cache">Cache: —</span>`;
+  // Hydrate every control from the persistent snapshot before wiring events.
+  const editor = document.getElementById("editor") as HTMLTextAreaElement;
+  editor.value = state.tab === "ssml" ? state.ssmlText : state.plainText;
+  const setValue = (id: string, value: string | number) => {
+    const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    if (control) control.value = String(value);
+  };
+  setValue("f-query", state.filters.query);
+  setValue("f-gender", state.filters.gender);
+  setValue("f-type", state.filters.voiceType);
+  setValue("f-style", state.filters.style);
+  setValue("p-rate", state.rate);
+  setValue("p-pitch", state.pitch);
+  setValue("p-volume", state.volume);
+  const favoritesOnly = document.getElementById("f-fav") as HTMLInputElement;
+  favoritesOnly.checked = state.filters.favoritesOnly;
+  syncVoiceOptions();
+  setValue("f-locale", state.filters.locale);
+  win.el.querySelectorAll<HTMLElement>(".tab").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.tab === state.tab);
+  });
+
+  status.innerHTML = `<span class="status-panel" id="st-voice">Voice: ${escapeHtml(state.selectedVoice)}</span><span class="status-panel" id="st-msg" style="flex:1">${state.voices.length ? `Cached voices: ${state.voices.length}` : "Ready"}</span><span class="status-panel" id="st-cache">Cache: —</span>`;
 
   buildMenubar(win.el);
   buildToolbar(win.el);
   wireControls(win.el);
   syncStyleOptions();
   renderHistory();
+  renderVoices();
   updateCounters();
+  const download = document.getElementById("btn-download") as HTMLButtonElement | null;
+  if (download) download.disabled = !state.lastBlob;
+  attachLastAudio();
   return win;
 }
 
@@ -220,8 +358,18 @@ function buildMenubar(winEl: HTMLElement) {
       { label: "Clear editor", action: () => setEditorText("") },
     ],
     Voices: [
-      { label: "Reload voices", action: () => loadVoices() },
-      { label: "Show favorites only", action: () => { (document.getElementById("f-fav") as HTMLInputElement).checked = true; renderVoices(); } },
+      { label: "Reload voices", action: () => { void loadVoices(true); } },
+      { label: "Show favorites only", action: () => {
+        const favorites = document.getElementById("f-fav") as HTMLInputElement | null;
+        if (favorites) favorites.checked = true;
+        state.filters.favoritesOnly = true;
+        savePrefs();
+        renderVoices();
+      } },
+    ],
+    View: [
+      ...THEMES.map((theme) => ({ label: `Theme: ${theme === "win98" ? "Windows 98" : theme === "xp" ? "Windows XP Luna" : theme === "7" ? "Windows 7 Aero" : "Windows 10 Fluent"}`, action: () => changeTheme(theme) })),
+      { label: "Theme / Settings…", action: () => openThemeSettings() },
     ],
     SSML: [
       { label: "SSML Inspector", action: () => openSsmlInspector() },
@@ -281,7 +429,7 @@ function buildToolbar(winEl: HTMLElement) {
     const b = document.createElement("button");
     b.className = "tool-btn";
     b.title = d.label;
-    b.innerHTML = `<img src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("T")}'" alt="">${d.label}`;
+    b.innerHTML = `<img data-win98-asset="${d.icon}" src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("T")}'" alt="">${d.label}`;
     b.addEventListener("click", d.action);
     tb.appendChild(b);
   }
@@ -307,33 +455,90 @@ function buildToolbar(winEl: HTMLElement) {
     flash(`Mode: ${state.mode === "classic" ? "Classic (maximized)" : "Multi-Window (draggable)"}`);
   });
   tb.appendChild(modeBtn);
+
+  const themeLabel = document.createElement("label");
+  themeLabel.className = "theme-picker";
+  themeLabel.title = "Persisted UI theme (speech_studio_theme)";
+  themeLabel.append("Theme ");
+  const themeSelect = document.createElement("select");
+  themeSelect.id = "theme-select";
+  themeSelect.setAttribute("aria-label", "UI theme");
+  for (const theme of THEMES) {
+    const option = document.createElement("option");
+    option.value = theme;
+    option.textContent = theme === "win98" ? "Win98" : theme === "xp" ? "XP Luna" : theme === "7" ? "Windows 7 Aero" : "Windows 10 Fluent";
+    themeSelect.appendChild(option);
+  }
+  themeSelect.value = currentTheme();
+  themeSelect.addEventListener("change", () => changeTheme(themeSelect.value as Theme));
+  themeLabel.appendChild(themeSelect);
+  tb.appendChild(themeLabel);
 }
 
 /* ================= voices ================= */
-async function loadVoices() {
-  setStatus("Loading voices…");
-  try {
-    const res = await fetchVoices();
-    state.voices = res.voices;
-    const supportedVoices = res.voices.filter((voice) => voice.supported !== false);
-    if (supportedVoices.length > 0 && !supportedVoices.some((voice) => voice.shortName === state.selectedVoice)) {
-      state.selectedVoice = supportedVoices[0].shortName;
-      const selectedStatus = document.getElementById("st-voice");
-      if (selectedStatus) selectedStatus.textContent = `Voice: ${state.selectedVoice}`;
-    }
-    setStatus(`Voices: ${res.count} (source: ${res.source})`);
-    const localeSel = document.getElementById("f-locale") as HTMLSelectElement;
-    const cur = localeSel.value;
-    localeSel.innerHTML = `<option value="">All languages</option>` + listLocales(supportedVoices).map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join("");
-    localeSel.value = cur;
-    // Edge voices do not carry legacy style lists. Keep the old controls
-    // visible but disabled rather than offering styles that cannot synthesize.
-    syncStyleOptions();
+function syncVoiceOptions(): void {
+  const localeSel = document.getElementById("f-locale") as HTMLSelectElement | null;
+  if (!localeSel) return;
+  const supportedVoices = state.voices.filter((voice) => voice.supported !== false);
+  const locales = listLocales(supportedVoices);
+  const current = state.filters.locale;
+  localeSel.innerHTML = `<option value="">All languages</option>` + locales.map((locale) => `<option value="${escapeHtml(locale)}">${escapeHtml(locale)}</option>`).join("");
+  // Keep a saved language visible even while a catalog request is in flight.
+  if (current && !locales.includes(current)) {
+    const option = document.createElement("option");
+    option.value = current;
+    option.textContent = current;
+    localeSel.appendChild(option);
+  }
+  localeSel.value = current;
+}
+
+async function loadVoices(force = false, notify = true): Promise<void> {
+  // A single in-flight request is shared by boot, reopen, and diagnostics.
+  if (state.voiceRequest) return state.voiceRequest;
+  if (!force && state.voices.length > 0) {
+    syncVoiceOptions();
     renderHistory();
     renderVoices();
-  } catch (e) {
-    setStatus("Failed to load voices");
-    await showError(`Could not load voices: ${errText(e)}`);
+    setStatus(`Cached voices: ${state.voices.length}${state.voiceSource ? ` (source: ${state.voiceSource})` : ""}`);
+    return;
+  }
+  const request = (async () => {
+    setStatus("Loading voices…");
+    try {
+      const res = await fetchVoices();
+      state.voices = res.voices;
+      state.voiceSource = res.source;
+      state.voiceCachedAt = res.cachedAt ?? new Date().toISOString();
+      const supportedVoices = res.voices.filter((voice) => voice.supported !== false);
+      if (supportedVoices.length > 0 && !supportedVoices.some((voice) => voice.shortName === state.selectedVoice)) {
+        state.selectedVoice = supportedVoices[0].shortName;
+        state.history = [state.selectedVoice, ...state.history.filter((name) => name !== state.selectedVoice)].slice(0, 20);
+      }
+      persistState();
+      if (!getWindow("main")) return;
+      const selectedStatus = document.getElementById("st-voice");
+      if (selectedStatus) selectedStatus.textContent = `Voice: ${state.selectedVoice}`;
+      syncVoiceOptions();
+      const localeSel = document.getElementById("f-locale") as HTMLSelectElement | null;
+      if (localeSel) localeSel.value = state.filters.locale;
+      // Edge voices do not carry legacy style lists. Keep the old controls
+      // visible but disabled rather than offering styles that cannot synthesize.
+      syncStyleOptions();
+      renderHistory();
+      renderVoices();
+      setStatus(`Voices: ${res.count} (source: ${res.source})`);
+    } catch (e) {
+      if (!getWindow("main")) return;
+      setStatus("Failed to load voices");
+      if (notify) await showError(`Could not load voices: ${errText(e)}`);
+    }
+  })();
+  state.voiceRequest = request;
+  try {
+    await request;
+  } finally {
+    if (state.voiceRequest === request) state.voiceRequest = null;
   }
 }
 
@@ -356,12 +561,12 @@ function syncStyleOptions(): void {
 
 function currentFilter() {
   return {
-    query: (document.getElementById("f-query") as HTMLInputElement)?.value ?? "",
-    locale: (document.getElementById("f-locale") as HTMLSelectElement)?.value ?? "",
-    gender: (document.getElementById("f-gender") as HTMLSelectElement)?.value ?? "",
-    voiceType: (document.getElementById("f-type") as HTMLSelectElement)?.value ?? "all",
-    style: (document.getElementById("f-style") as HTMLSelectElement)?.value ?? "general",
-    favoritesOnly: (document.getElementById("f-fav") as HTMLInputElement)?.checked ?? false,
+    query: (document.getElementById("f-query") as HTMLInputElement | null)?.value ?? state.filters.query,
+    locale: (document.getElementById("f-locale") as HTMLSelectElement | null)?.value ?? state.filters.locale,
+    gender: (document.getElementById("f-gender") as HTMLSelectElement | null)?.value ?? state.filters.gender,
+    voiceType: (document.getElementById("f-type") as HTMLSelectElement | null)?.value ?? state.filters.voiceType,
+    style: (document.getElementById("f-style") as HTMLSelectElement | null)?.value ?? state.filters.style,
+    favoritesOnly: (document.getElementById("f-fav") as HTMLInputElement | null)?.checked ?? state.filters.favoritesOnly,
     favoriteIds: state.favorites,
   };
 }
@@ -431,10 +636,27 @@ function editorEl(): HTMLTextAreaElement {
   return document.getElementById("editor") as HTMLTextAreaElement;
 }
 function setEditorText(t: string) {
-  // Presets and New always start from plain text, even while the SSML tab is
-  // active. Empty input clears the editor in either mode.
-  editorEl().value = state.tab === "ssml" && t ? buildEdgeSsml(t, { voice: state.selectedVoice, ...paramsForVoice(state.selectedVoice) }) : t;
+  const el = document.getElementById("editor") as HTMLTextAreaElement | null;
+  if (!el) {
+    if (state.tab === "ssml") state.ssmlText = t;
+    else state.plainText = t;
+    persistState();
+    return;
+  }
+  if (state.tab === "ssml" && t) {
+    state.ssmlText = buildEdgeSsml(t, { voice: state.selectedVoice, ...paramsForVoice(state.selectedVoice) });
+    el.value = state.ssmlText;
+  } else {
+    if (state.tab === "ssml") {
+      state.ssmlText = t;
+      if (!t) state.plainText = "";
+    } else {
+      state.plainText = t;
+    }
+    el.value = t;
+  }
   updateCounters();
+  persistState();
 }
 
 function ssmlToPlain(ssml: string): string {
@@ -449,23 +671,34 @@ function ssmlToPlain(ssml: string): string {
     .trim();
 }
 
-function setActiveTab(next: "plain" | "ssml"): void {
+function setActiveTab(next: EditorTab): void {
   state.tab = next;
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.classList.toggle("active", (tab as HTMLElement).dataset.tab === next);
   });
 }
 
-function switchTab(next: "plain" | "ssml"): void {
+function switchTab(next: EditorTab): void {
   if (next === state.tab) return;
-  const el = editorEl();
-  if (next === "ssml") {
-    el.value = buildEdgeSsml(el.value, { voice: state.selectedVoice, ...paramsForVoice(state.selectedVoice) });
+  const el = document.getElementById("editor") as HTMLTextAreaElement | null;
+  if (el) {
+    if (state.tab === "plain") state.plainText = el.value;
+    else state.ssmlText = el.value;
+    if (next === "ssml") {
+      state.ssmlText = buildEdgeSsml(el.value, { voice: state.selectedVoice, ...paramsForVoice(state.selectedVoice) });
+      el.value = state.ssmlText;
+    } else {
+      state.plainText = ssmlToPlain(el.value);
+      el.value = state.plainText;
+    }
+  } else if (next === "ssml") {
+    state.ssmlText = buildEdgeSsml(state.plainText, { voice: state.selectedVoice, ...paramsForVoice(state.selectedVoice) });
   } else {
-    el.value = ssmlToPlain(el.value);
+    state.plainText = ssmlToPlain(state.ssmlText);
   }
   setActiveTab(next);
   updateCounters();
+  persistState();
 }
 
 /** Switch to SSML before inserting markup and restore a useful selection. */
@@ -490,9 +723,9 @@ function ensureSsmlForEdit(): { start: number; end: number } {
 
 function getParams() {
   return {
-    rate: Number((document.getElementById("p-rate") as HTMLInputElement).value),
-    pitch: Number((document.getElementById("p-pitch") as HTMLInputElement).value),
-    volume: Number((document.getElementById("p-volume") as HTMLInputElement).value),
+    rate: state.rate,
+    pitch: state.pitch,
+    volume: state.volume,
     format: "mp3" as const,
   };
 }
@@ -504,13 +737,15 @@ function paramsForVoice(voiceName: string) {
 
 function currentSsml(): string {
   const p = paramsForVoice(state.selectedVoice);
-  if (state.tab === "ssml") return editorEl().value;
-  return buildEdgeSsml(editorEl().value, { voice: state.selectedVoice, ...p });
+  const editor = document.getElementById("editor") as HTMLTextAreaElement | null;
+  if (state.tab === "ssml") return editor?.value ?? state.ssmlText;
+  return buildEdgeSsml(editor?.value ?? state.plainText, { voice: state.selectedVoice, ...p });
 }
 function updateCounters() {
   const el = document.getElementById("counters");
-  if (!el) return;
-  const text = editorEl().value;
+  const editor = document.getElementById("editor") as HTMLTextAreaElement | null;
+  if (!el || !editor) return;
+  const text = editor.value;
   const bytes = new TextEncoder().encode(text).length;
   const spokenText = state.tab === "ssml" ? ssmlToPlain(text) : text;
   const p = getParams();
@@ -522,20 +757,31 @@ function wireControls(_winEl: HTMLElement) {
   const $ = (id: string) => document.getElementById(id)!;
   // tabs
   document.querySelectorAll(".tab").forEach((t) => {
-    t.addEventListener("click", () => switchTab((t as HTMLElement).dataset.tab as "plain" | "ssml"));
+    t.addEventListener("click", () => switchTab((t as HTMLElement).dataset.tab as EditorTab));
   });
-  editorEl().addEventListener("input", updateCounters);
+  editorEl().addEventListener("input", () => {
+    const editor = editorEl();
+    if (state.tab === "ssml") state.ssmlText = editor.value;
+    else state.plainText = editor.value;
+    updateCounters();
+    persistState();
+  });
 
   // filters
+  const onFilter = () => {
+    captureUiState();
+    persistState();
+    renderVoices();
+  };
   for (const id of ["f-query", "f-locale", "f-gender", "f-type", "f-style", "f-fav"]) {
-    $(id).addEventListener("input", renderVoices);
-    $(id).addEventListener("change", renderVoices);
+    $(id).addEventListener("input", onFilter);
+    $(id).addEventListener("change", onFilter);
   }
   $("f-history").addEventListener("change", (event) => {
     const value = (event.currentTarget as HTMLSelectElement).value;
     if (value) selectVoice(value);
   });
-  $("btn-reload").addEventListener("click", loadVoices);
+  $("btn-reload").addEventListener("click", () => { void loadVoices(true); });
   $("btn-preview").addEventListener("click", () => speak(true));
   $("btn-compare").addEventListener("click", compareVoices);
   $("btn-speak").addEventListener("click", () => speak());
@@ -543,19 +789,26 @@ function wireControls(_winEl: HTMLElement) {
   $("btn-download").addEventListener("click", downloadLast);
   $("btn-batch").addEventListener("click", doBatchExport);
 
-  // param outputs
-  const bind = (id: string, out: string, fmt: (v: number) => string) => {
+  // Param outputs are backed by state, not by the lifetime of the DOM.
+  const bind = (id: string, out: string, fmt: (v: number) => string, key?: "rate" | "pitch" | "volume") => {
     const el = $(id) as HTMLInputElement;
     const o = $(out) as HTMLOutputElement;
-    const upd = () => { o.value = fmt(Number(el.value)); updateCounters(); };
-    el.addEventListener("input", upd);
-    upd();
+    if (key) el.value = String(state[key]);
+    const upd = (save: boolean) => {
+      const value = Number(el.value);
+      if (key) state[key] = value;
+      o.value = fmt(value);
+      updateCounters();
+      if (save) persistState();
+    };
+    el.addEventListener("input", () => upd(true));
+    upd(false);
   };
-  bind("p-rate", "o-rate", (v) => `${v > 0 ? "+" : ""}${v}%`);
-  bind("p-pitch", "o-pitch", (v) => `${v > 0 ? "+" : ""}${v}st`);
-  bind("p-volume", "o-volume", (v) => `${v}%`);
+  bind("p-rate", "o-rate", (v) => `${v > 0 ? "+" : ""}${v}%`, "rate");
+  bind("p-pitch", "o-pitch", (v) => `${v > 0 ? "+" : ""}${v}st`, "pitch");
+  bind("p-volume", "o-volume", (v) => `${v}%`, "volume");
   bind("p-degree", "o-degree", (v) => `${v}`);
-  $("p-format").addEventListener("change", () => { state.format = getParams().format; });
+  $("p-format").addEventListener("change", () => { state.format = getParams().format; persistState(); });
 
   // tag insertion bar
   const tagbar = $("tagbar");
@@ -606,7 +859,10 @@ function insertAtCursor(snippet: string) {
   el.value = el.value.slice(0, s) + snippet + el.value.slice(e);
   el.focus();
   el.selectionStart = el.selectionEnd = s + snippet.length;
+  if (state.tab === "ssml") state.ssmlText = el.value;
+  else state.plainText = el.value;
   updateCounters();
+  persistState();
 }
 function wrapSelection(fn: (s: string) => string) {
   const { start: s, end: e } = ensureSsmlForEdit();
@@ -615,7 +871,10 @@ function wrapSelection(fn: (s: string) => string) {
   const wrapped = fn(sel);
   el.value = el.value.slice(0, s) + wrapped + el.value.slice(e);
   el.focus();
+  if (state.tab === "ssml") state.ssmlText = el.value;
+  else state.plainText = el.value;
   updateCounters();
+  persistState();
 }
 
 function setStatus(msg: string) {
@@ -624,17 +883,50 @@ function setStatus(msg: string) {
 }
 
 /* ================= playback ================= */
+function attachLastAudio(): void {
+  const audio = document.getElementById("player") as HTMLAudioElement | null;
+  if (!audio) return;
+  if (state.lastUrl) URL.revokeObjectURL(state.lastUrl);
+  state.lastUrl = null;
+  if (state.lastBlob) {
+    state.lastUrl = URL.createObjectURL(state.lastBlob);
+    audio.src = state.lastUrl;
+  } else {
+    audio.removeAttribute("src");
+  }
+}
+
+function handleMainWindowClose(): void {
+  captureUiState();
+  persistState();
+  const active = state.abort;
+  state.abort = null;
+  active?.abort();
+  const audio = document.getElementById("player") as HTMLAudioElement | null;
+  audio?.pause();
+  if (state.lastUrl) URL.revokeObjectURL(state.lastUrl);
+  state.lastUrl = null;
+  setBusy(false);
+}
+
+function operationWasCancelled(ac: AbortController): boolean {
+  return ac.signal.aborted && state.abort !== ac;
+}
+
 function setBusy(busy: boolean) {
-  (document.getElementById("btn-speak") as HTMLButtonElement).disabled = busy;
-  (document.getElementById("btn-stop") as HTMLButtonElement).disabled = !busy;
-  (document.getElementById("progress") as HTMLProgressElement).hidden = !busy;
+  const speakButton = document.getElementById("btn-speak") as HTMLButtonElement | null;
+  const stopButton = document.getElementById("btn-stop") as HTMLButtonElement | null;
+  const progress = document.getElementById("progress") as HTMLProgressElement | null;
+  if (speakButton) speakButton.disabled = busy;
+  if (stopButton) stopButton.disabled = !busy;
+  if (progress) progress.hidden = !busy;
 }
 
 function stopSpeak() {
   state.abort?.abort();
   state.abort = null;
-  const audio = document.getElementById("player") as HTMLAudioElement;
-  audio.pause();
+  const audio = document.getElementById("player") as HTMLAudioElement | null;
+  audio?.pause();
   setBusy(false);
   setStatus("Stopped");
 }
@@ -681,8 +973,13 @@ async function speak(preview = false) {
     setStatus("Already busy");
     return;
   }
-  const hasEditorText = Boolean(editorEl().value.trim());
-  const rawText = hasEditorText ? editorEl().value.trim() : preview ? `This is a preview of ${state.selectedVoice}.` : "";
+  const editor = document.getElementById("editor") as HTMLTextAreaElement | null;
+  if (!editor) {
+    setStatus("Open Speech Studio before speaking");
+    return;
+  }
+  const hasEditorText = Boolean(editor.value.trim());
+  const rawText = hasEditorText ? editor.value.trim() : preview ? `This is a preview of ${state.selectedVoice}.` : "";
   const useSsml = state.tab === "ssml" && hasEditorText;
   const spokenText = useSsml ? ssmlToPlain(rawText) : rawText;
   if (!spokenText) {
@@ -712,8 +1009,10 @@ async function speak(preview = false) {
       const ssml = useSsml ? chunks[i] : buildEdgeSsml(chunks[i], { voice: state.selectedVoice, ...p });
       const cacheKey = `${state.selectedVoice}|${ssml}|${p.format}`;
       let blob = await idbGet(cacheKey);
+      if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
       if (!blob) {
         blob = await synthesize({ ssml, voice: state.selectedVoice, format: p.format }, ac.signal);
+        if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
         await idbSet(cacheKey, blob);
       }
       blobs.push(blob);
@@ -725,6 +1024,7 @@ async function speak(preview = false) {
     }
     progress.value = 100;
     const merged = await mergeEdgeAudioBlobs(blobs);
+    if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
     state.lastBlob = merged;
     state.lastFilename = `speech-${state.selectedVoice}.mp3`;
     if (chunks.length === 1 && !preview) {
@@ -736,6 +1036,7 @@ async function speak(preview = false) {
     if (cacheEl) cacheEl.textContent = `Cache: ${blobs.length} chunk(s)`;
     setStatus(`Done — ${merged.size} bytes`);
   } catch (e) {
+    if (operationWasCancelled(ac) || !getWindow("main")) return;
     if ((e as Error).name === "AbortError") {
       setStatus("Cancelled");
     } else {
@@ -755,6 +1056,7 @@ async function compareVoices() {
     setStatus("Already busy");
     return;
   }
+  if (!getWindow("main")) return;
   // A/B: speak the same short sample with current voice, then with the next voice in the list
   const sample = "This is an A B comparison sample. How do I sound?";
   const supportedVoices = state.voices.filter((voice) => voice.supported !== false);
@@ -775,12 +1077,15 @@ async function compareVoices() {
       setStatus(`Compare ${label}: ${voice}`);
       const ssml = buildEdgeSsml(sample, { voice, ...paramsForVoice(voice) });
       const blob = await synthesize({ ssml, voice, format: p.format }, ac.signal);
+      if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
       await playBlob(audio, blob, ac.signal);
       if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
     }
+    if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
     setStatus(`Compare done: A=${state.selectedVoice} vs B=${other.shortName}`);
   } catch (e) {
-    if ((e as Error).name !== "AbortError") await showError(`Compare failed: ${errText(e)}`);
+    if (operationWasCancelled(ac)) return;
+    if (getWindow("main") && (e as Error).name !== "AbortError") await showError(`Compare failed: ${errText(e)}`);
   } finally {
     if (state.abort === ac) {
       state.abort = null;
@@ -802,7 +1107,9 @@ async function doBatchExport() {
     setStatus("Already busy");
     return;
   }
-  const rawText = editorEl().value.trim();
+  const editor = document.getElementById("editor") as HTMLTextAreaElement | null;
+  if (!editor) return;
+  const rawText = editor.value.trim();
   const spokenText = state.tab === "ssml" ? ssmlToPlain(rawText) : rawText;
   if (!spokenText) {
     await showWarning("Editor is empty.");
@@ -823,10 +1130,12 @@ async function doBatchExport() {
   setStatus(`Batch export: ${chunks.length} chunk(s)…`);
   try {
     const blob = await batchExport({ chunks, voice: state.selectedVoice, ...p }, ac.signal);
+    if (ac.signal.aborted) throw new DOMException("Aborted", "AbortError");
     downloadBlob(blob, `speech-batch-${state.selectedVoice}.mp3`);
     setStatus(`Batch export done — ${blob.size} bytes`);
   } catch (e) {
-    if ((e as Error).name !== "AbortError") await showError(`Batch export failed: ${errText(e)}`);
+    if (operationWasCancelled(ac)) return;
+    if (getWindow("main") && (e as Error).name !== "AbortError") await showError(`Batch export failed: ${errText(e)}`);
   } finally {
     if (state.abort === ac) {
       state.abort = null;
@@ -855,6 +1164,40 @@ function validateCurrentSsml(announce: boolean) {
 }
 
 /* ================= dialogs ================= */
+function openThemeSettings(): void {
+  const dialog = showDialog({
+    title: "Theme / Settings",
+    icon: "icons/settings.ico",
+    bodyHtml: `
+      <label for="theme-dialog-select">Interface theme</label>
+      <select id="theme-dialog-select">
+        <option value="win98">Windows 98 — classic 3D</option>
+        <option value="xp">Windows XP — Luna blue</option>
+        <option value="7">Windows 7 — Aero glass</option>
+        <option value="10">Windows 10 — Fluent</option>
+      </select>
+      <p>The choice is saved in <code>localStorage</code> as <code>speech_studio_theme</code>. Each theme loads its own local icons, cursors, controls, sounds, and <code>asset-manifest.json</code>; missing era-specific artwork uses the documented SVG/CSS fallbacks.</p>`,
+    buttons: [],
+  });
+  const select = dialog.el.querySelector("#theme-dialog-select") as HTMLSelectElement;
+  select.value = currentTheme();
+  const actions = document.createElement("div");
+  actions.className = "dlg-actions";
+  const apply = document.createElement("button");
+  apply.className = "btn98 primary";
+  apply.textContent = "Apply";
+  apply.addEventListener("click", () => {
+    changeTheme(select.value as Theme);
+    dialog.close();
+  });
+  const close = document.createElement("button");
+  close.className = "btn98";
+  close.textContent = "Cancel";
+  close.addEventListener("click", dialog.close);
+  actions.append(apply, close);
+  dialog.el.querySelector(".win-body")?.appendChild(actions);
+}
+
 function openAudioFormat() {
   const p = getParams();
   showDialog({
@@ -906,8 +1249,10 @@ async function openDiagnostics() {
     healthText = `health check failed: ${errText(e)}`;
   }
   try {
-    const v = await fetchVoices();
-    voicesText = `${v.count} voices (source: ${v.source})`;
+    if (state.voices.length === 0) await loadVoices(false, false);
+    voicesText = state.voices.length > 0
+      ? `${state.voices.length} voices (source: ${state.voiceSource || "cache"})`
+      : "voices unavailable";
   } catch (e) {
     voicesText = `voices failed: ${errText(e)}`;
   }
@@ -933,8 +1278,8 @@ function openAbout() {
     icon: "icons/info.ico",
     bodyHtml: `
       <p><b>Win98 Speech Studio</b> — all-in-one Text-to-Speech studio in Windows 98 style.</p>
-      <p><b>Edge Neural TTS (Free / No Key)</b> — powered by Microsoft Edge Read Aloud through this app's own <code>api/tts.php</code> endpoint. No API key, account, or Node.js runtime is required. Text is sent to Microsoft's Edge service, whose unofficial protocol may change.</p>
-      <p>UI assets: <code>bartekl1/windows-ui-assets</code> (Windows XP set used as the closest match — upstream has no Win98 assets). See <code>scripts/prepare-assets.mjs</code> and <code>win98-assets/asset-manifest.json</code>.</p>`,
+      <p><b>Edge Neural TTS</b> — powered by Microsoft Edge Read Aloud through this app's own <code>api/tts.php</code> endpoint. No API key, account, or Node.js runtime is required. Text is sent to Microsoft's Edge service, whose unofficial protocol may change.</p>
+      <p>UI assets: <code>bartekl1/windows-ui-assets</code> supplies XP–11 icons, cursors, and sounds. Win98 uses the closest available XP set; all four themes have local manifests under <code>win98-assets/</code>, with documented SVG/CSS fallbacks for missing frames, gradients, and states.</p>`,
   });
 }
 
@@ -949,9 +1294,11 @@ function hydrateStaticAssets(): void {
   });
 }
 
+document.addEventListener("speech-studio-theme-change", refreshThemeAssets);
+applyTheme(readTheme(browserStorage()));
 hydrateStaticAssets();
 buildDesktop();
 buildMainWindow();
 refreshHealth();
 setInterval(refreshHealth, 60_000);
-loadVoices();
+void loadVoices();

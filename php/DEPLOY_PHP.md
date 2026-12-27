@@ -1,7 +1,7 @@
 # Win98 Speech Studio — Edge PHP shared hosting
 
 This release is a static frontend plus a self-contained PHP 8.4 backend for
-**Edge Neural TTS (Free / No Key)**. It uses Microsoft Edge Read Aloud, not an
+**Edge Neural TTS**. It uses Microsoft Edge Read Aloud, not an
 Azure Speech subscription. No API key, region, account, card, SSH, Node.js,
 Composer, Docker, or reverse proxy is needed on the shared host.
 
@@ -34,7 +34,7 @@ Composer, Docker, or reverse proxy is needed on the shared host.
    panel: `TTS_CACHE_DIR`, `TTS_VOICES_TTL_SEC` (clamped to 12–24 hours),
    `TTS_RATE_LIMIT_RPM`, `TTS_MAX_TEXT_CHARS`, `TTS_MAX_BODY_BYTES`,
    `TTS_CONNECT_TIMEOUT_SEC`, and `TTS_RECEIVE_TIMEOUT_SEC`.
-7. Open the site. The tray should show **Edge Neural TTS (Free / No Key)**.
+7. Open the site. The tray should show **Edge Neural TTS**.
    Open **Connection / Diagnostics** and check both health and voices.
 
 ## Post-unpack checks
@@ -47,7 +47,7 @@ GET  https://example.com/api/tts.php?action=voices
 ```
 
 `health` returns HTTP 200 JSON with `provider` equal to
-`Edge Neural TTS (Free / No Key)`, `requiresKey: false`, `edgeReady`, and
+`Edge Neural TTS`, `requiresKey: false`, `edgeReady`, and
 `cacheWritable`. `ok` is true only when the runtime and cache are ready.
 
 `voices` returns camelCase voice fields (`shortName`, `locale`, `gender`,

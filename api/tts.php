@@ -904,7 +904,7 @@ try {
         ttsJsonResponse(200, [
             'ok' => $edgeReady && $cacheWritable,
             'service' => 'win98-speech-studio-edge-php',
-            'provider' => 'Edge Neural TTS (Free / No Key)',
+            'provider' => 'Edge Neural TTS',
             'edgeReady' => $edgeReady,
             'cacheWritable' => $cacheWritable,
             'requiresKey' => false,
