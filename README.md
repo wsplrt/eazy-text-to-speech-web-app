@@ -6,21 +6,16 @@ and a self-contained **PHP 8.4** backend for **Edge Neural TTS**.
 It uses Microsoft Edge Read Aloud and requires **no API key, region, account,
 card, SSH, Node.js, Express, Docker, Composer, or reverse proxy on the host**.
 
-- Switchable Win98, XP Luna, Windows 7 Aero, and Windows 10 Fluent desktop,
-  windows, menus, taskbar, tray/clock, player and dialogs
-- Voice catalog with search, language/gender/Neural/HD filters, selected voice,
-  favorites and history persisted in `localStorage`; unsupported voices are hidden
-- Plain Text/SSML text, tab, rate/pitch/volume, and catalog/filters survive
-  closing and reopening Speech Studio; cached voices avoid duplicate requests
+- Windows 98 desktop, windows, menus, taskbar, tray/clock, player and dialogs
+- Voice catalog with search, language/gender/Neural/HD filters, favorites and
+  history in `localStorage`; unsupported voices are hidden
 - Plain Text ⇄ SSML editor, tag insertion, phrase presets and counters
 - Rate / Pitch / Volume controls and MP3 output; legacy Azure style/degree
   controls are disabled and incoming style markup is removed during conversion
 - Chunked playback, progress, `AbortController`, A/B compare and IndexedDB cache
 - Server-side batch export, SHA-256 disk audio cache, file/IP rate limiting and
   safe JSON errors without internal paths
-- Local `bartekl1/windows-ui-assets` icons/cursors/sounds for XP–11, with
-  per-theme manifests for `win98`, `xp`, `7`, and `10` plus SVG/CSS fallbacks
-  for missing Win98 artwork, frames, gradients, and control states
+- Local `bartekl1/windows-ui-assets` assets with manifest and SVG/CSS fallbacks
 
 ## Build the hosting archive
 
@@ -135,14 +130,12 @@ tests.
 
 `scripts/prepare-assets.mjs` downloads a selective set of UI assets from
 [bartekl1/windows-ui-assets](https://github.com/bartekl1/windows-ui-assets)
-into `dist/win98-assets/{win98,xp,7,10}/` and writes a manifest for every
-theme plus a root aggregate manifest. The upstream repository contains
-Windows XP–11 assets, not a Windows 98 set, so Win98 uses XP as the closest
-match and records that explicitly. Missing files receive generated SVG/CSS
-fallbacks and never break the build. Frames, gradients, and control states
-are local generated entries, not mislabeled upstream artwork. The selected
-theme is stored in `localStorage` as `speech_studio_theme`. Manifests record
-license metadata; verify redistribution terms before publishing the assets.
+into `dist/win98-assets/` and writes `asset-manifest.json`. The upstream
+repository contains Windows XP–11 assets, not a Windows 98 set, so XP is used
+as the closest match. Missing files receive generated SVG/CSS fallbacks and
+never break the build. The manifest records license metadata; the upstream
+repository currently declares no license, so verify redistribution terms
+before publishing the assets.
 
 See [`api/THIRD_PARTY_NOTICES.md`](api/THIRD_PARTY_NOTICES.md) and
 `api/licenses/` for the MsEdgeTTS MIT notice and the edge-tts protocol/license

@@ -1,9 +1,6 @@
 import type { Voice } from "../../shared/types.js";
 
 export const STUDIO_STATE_KEY = "speech_studio_state";
-export const STUDIO_THEME_KEY = "speech_studio_theme";
-export const THEMES = ["win98", "xp", "7", "10"] as const;
-export type Theme = (typeof THEMES)[number];
 export type EditorTab = "plain" | "ssml";
 export type WindowMode = "classic" | "multi";
 
@@ -177,17 +174,4 @@ export function writeStudioSnapshot(storage: StorageLike | undefined, snapshot: 
   set(storage, "w98.favorites", JSON.stringify(snapshot.favorites));
   set(storage, "w98.history", JSON.stringify(snapshot.history));
   set(storage, "w98.mode", snapshot.mode);
-}
-
-export function isTheme(value: unknown): value is Theme {
-  return typeof value === "string" && (THEMES as readonly string[]).includes(value);
-}
-
-export function readTheme(storage?: StorageLike): Theme {
-  const value = get(storage, STUDIO_THEME_KEY);
-  return isTheme(value) ? value : "win98";
-}
-
-export function writeTheme(storage: StorageLike | undefined, theme: Theme): void {
-  set(storage, STUDIO_THEME_KEY, theme);
 }

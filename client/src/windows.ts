@@ -1,6 +1,5 @@
-/** Minimal window manager: drag, focus, minimize, maximize, taskbar. */
+/** Minimal Win98 window manager: drag, focus, minimize, maximize, taskbar. */
 import { appUrl } from "./paths.js";
-import { currentTheme } from "./theme.js";
 
 export interface WinHandle {
   el: HTMLElement;
@@ -15,9 +14,8 @@ let zTop = 10;
 let activeId: string | null = null;
 
 export function assetUrl(logical: string): string {
-  // Each theme has its own local manifest and asset directory. The image
-  // onerror handlers provide an SVG fallback if a download was unavailable.
-  return appUrl(`win98-assets/${currentTheme()}/${logical.replace(/^\/+/, "")}`);
+  // Prefer downloaded assets; the image onerror handlers provide SVG fallback.
+  return appUrl(`win98-assets/${logical.replace(/^\/+/, "")}`);
 }
 
 export function iconOrFallback(logical: string, fallbackSvg: string): HTMLImageElement {
@@ -31,11 +29,9 @@ export function iconOrFallback(logical: string, fallbackSvg: string): HTMLImageE
   return img;
 }
 
-const FALLBACK_FACES = { win98: "#c0c0c0", xp: "#ece9d8", "7": "#dceeff", "10": "#f3f3f3" } as const;
-
 export const SVG_FALLBACK = (label: string) =>
   `data:image/svg+xml;utf8,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="${FALLBACK_FACES[currentTheme()]}"/><text x="8" y="12" font-size="9" text-anchor="middle" font-family="monospace">${label}</text></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#c0c0c0"/><text x="8" y="12" font-size="9" text-anchor="middle" font-family="monospace">${label}</text></svg>`,
   )}`;
 
 export function createWindow(opts: {
@@ -180,8 +176,7 @@ export function closeWindow(id: string): void {
   const h = windows.get(id);
   if (!h) return;
   try {
-    // Give the owning feature a chance to persist and abort before its DOM is
-    // destroyed. A close must still complete if a feature callback fails.
+    // Persist and abort before the owning feature's DOM is destroyed.
     h.onClose?.();
   } finally {
     h.el.remove();

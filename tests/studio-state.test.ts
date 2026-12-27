@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   STUDIO_STATE_KEY,
-  STUDIO_THEME_KEY,
   defaultSnapshot,
   readStudioSnapshot,
-  readTheme,
   writeStudioSnapshot,
-  writeTheme,
   type StorageLike,
 } from "../client/src/studio-state.js";
 import type { Voice } from "../shared/types.js";
@@ -63,14 +60,10 @@ describe("studio persistence", () => {
     expect(readStudioSnapshot(storage).history).toEqual([]);
   });
 
-  it("sanitizes malformed values and validates the theme key", () => {
+  it("sanitizes malformed snapshot values", () => {
     const storage = new MemoryStorage();
     storage.setItem(STUDIO_STATE_KEY, "not json");
-    storage.setItem(STUDIO_THEME_KEY, "unknown");
     expect(readStudioSnapshot(storage)).toEqual(defaultSnapshot());
-    expect(readTheme(storage)).toBe("win98");
-    writeTheme(storage, "7");
-    expect(readTheme(storage)).toBe("7");
     storage.setItem(STUDIO_STATE_KEY, JSON.stringify({ rate: 999, volume: -2, tab: "other", voices: [{ shortName: "ok" }] }));
     const restored = readStudioSnapshot(storage);
     expect(restored.rate).toBe(100);

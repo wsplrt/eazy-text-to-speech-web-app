@@ -6,17 +6,13 @@ import { mergeEdgeAudioBlobs } from "./audio.js";
 import { buildEdgeSsml, chunkText, estimateDurationSec, breakTag, wrapProsody, emphasisTag, validateSsml, escapeXml } from "../../shared/ssml.js";
 import { filterVoices, listLocales, isNeural, isHD } from "../../shared/voices.js";
 import type { Voice } from "../../shared/types.js";
-import { applyTheme, currentTheme } from "./theme.js";
 import {
-  THEMES,
   readStudioSnapshot,
-  readTheme,
   writeStudioSnapshot,
   type EditorTab,
   type StudioFilters,
   type StudioSnapshot,
   type StorageLike,
-  type Theme,
   type WindowMode,
 } from "./studio-state.js";
 
@@ -122,40 +118,6 @@ function captureUiState(): void {
   if (volume) state.volume = Number(volume.value);
 }
 
-function refreshThemeAssets(): void {
-  const theme = currentTheme();
-  document.querySelectorAll<HTMLImageElement>("img").forEach((img) => {
-    let logical = img.dataset.win98Asset ?? "";
-    if (!logical) {
-      const src = img.getAttribute("src") ?? "";
-      const marker = "win98-assets/";
-      const at = src.indexOf(marker);
-      if (at < 0) return;
-      const rest = src.slice(at + marker.length);
-      const slash = rest.indexOf("/");
-      if (slash < 0) return;
-      // Discard the old theme directory, retaining icons/... or cursors/....
-      logical = rest.slice(slash + 1);
-    }
-    if (logical) {
-      img.onerror = () => {
-        img.onerror = null;
-        img.src = SVG_FALLBACK("S");
-      };
-      img.src = assetUrl(logical);
-    }
-  });
-  document.querySelectorAll<HTMLSelectElement>("#theme-select, #theme-dialog-select").forEach((select) => {
-    select.value = theme;
-  });
-}
-
-function changeTheme(theme: Theme): void {
-  // applyTheme emits the change event; the boot listener rebinds all images.
-  applyTheme(theme);
-  flash(`Theme: ${theme === "win98" ? "Windows 98" : theme === "xp" ? "Windows XP Luna" : theme === "7" ? "Windows 7 Aero" : "Windows 10 Fluent"}`);
-}
-
 /* ================= desktop & taskbar ================= */
 function openMainWindow(): void {
   if (getWindow("main")) focusWindow("main");
@@ -175,7 +137,7 @@ function buildDesktop() {
   for (const d of defs) {
     const b = document.createElement("button");
     b.className = "desk-icon";
-    b.innerHTML = `<img data-win98-asset="${d.icon}" src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("I")}'" alt=""><span>${d.label}</span>`;
+    b.innerHTML = `<img src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("I")}'" alt=""><span>${d.label}</span>`;
     b.addEventListener("dblclick", d.action);
     b.addEventListener("click", d.action);
     icons.appendChild(b);
@@ -195,10 +157,9 @@ function buildDesktop() {
   const items = [
     { icon: "icons/speaker.ico", label: "Speech Studio", action: () => openMainWindow() },
     { icon: "icons/settings.ico", label: "Connection / Diagnostics", action: () => openDiagnostics() },
-    { icon: "icons/settings.ico", label: "Theme / Settings", action: () => openThemeSettings() },
     { icon: "icons/info.ico", label: "About", action: () => openAbout() },
   ];
-  menu.innerHTML = items.map((i, idx) => `<button data-i="${idx}"><img data-win98-asset="${i.icon}" src="${assetUrl(i.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("S")}'" alt="">${i.label}</button>`).join("");
+  menu.innerHTML = items.map((i, idx) => `<button data-i="${idx}"><img src="${assetUrl(i.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("S")}'" alt="">${i.label}</button>`).join("");
   menu.querySelectorAll("button").forEach((b) => {
     b.addEventListener("click", () => {
       menu.classList.remove("open");
@@ -367,10 +328,6 @@ function buildMenubar(winEl: HTMLElement) {
         renderVoices();
       } },
     ],
-    View: [
-      ...THEMES.map((theme) => ({ label: `Theme: ${theme === "win98" ? "Windows 98" : theme === "xp" ? "Windows XP Luna" : theme === "7" ? "Windows 7 Aero" : "Windows 10 Fluent"}`, action: () => changeTheme(theme) })),
-      { label: "Theme / Settings…", action: () => openThemeSettings() },
-    ],
     SSML: [
       { label: "SSML Inspector", action: () => openSsmlInspector() },
       { label: "Validate SSML", action: () => validateCurrentSsml(true) },
@@ -429,7 +386,7 @@ function buildToolbar(winEl: HTMLElement) {
     const b = document.createElement("button");
     b.className = "tool-btn";
     b.title = d.label;
-    b.innerHTML = `<img data-win98-asset="${d.icon}" src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("T")}'" alt="">${d.label}`;
+    b.innerHTML = `<img src="${assetUrl(d.icon)}" onerror="this.onerror=null;this.src='${SVG_FALLBACK("T")}'" alt="">${d.label}`;
     b.addEventListener("click", d.action);
     tb.appendChild(b);
   }
@@ -456,23 +413,6 @@ function buildToolbar(winEl: HTMLElement) {
   });
   tb.appendChild(modeBtn);
 
-  const themeLabel = document.createElement("label");
-  themeLabel.className = "theme-picker";
-  themeLabel.title = "Persisted UI theme (speech_studio_theme)";
-  themeLabel.append("Theme ");
-  const themeSelect = document.createElement("select");
-  themeSelect.id = "theme-select";
-  themeSelect.setAttribute("aria-label", "UI theme");
-  for (const theme of THEMES) {
-    const option = document.createElement("option");
-    option.value = theme;
-    option.textContent = theme === "win98" ? "Win98" : theme === "xp" ? "XP Luna" : theme === "7" ? "Windows 7 Aero" : "Windows 10 Fluent";
-    themeSelect.appendChild(option);
-  }
-  themeSelect.value = currentTheme();
-  themeSelect.addEventListener("change", () => changeTheme(themeSelect.value as Theme));
-  themeLabel.appendChild(themeSelect);
-  tb.appendChild(themeLabel);
 }
 
 /* ================= voices ================= */
@@ -1164,40 +1104,6 @@ function validateCurrentSsml(announce: boolean) {
 }
 
 /* ================= dialogs ================= */
-function openThemeSettings(): void {
-  const dialog = showDialog({
-    title: "Theme / Settings",
-    icon: "icons/settings.ico",
-    bodyHtml: `
-      <label for="theme-dialog-select">Interface theme</label>
-      <select id="theme-dialog-select">
-        <option value="win98">Windows 98 — classic 3D</option>
-        <option value="xp">Windows XP — Luna blue</option>
-        <option value="7">Windows 7 — Aero glass</option>
-        <option value="10">Windows 10 — Fluent</option>
-      </select>
-      <p>The choice is saved in <code>localStorage</code> as <code>speech_studio_theme</code>. Each theme loads its own local icons, cursors, controls, sounds, and <code>asset-manifest.json</code>; missing era-specific artwork uses the documented SVG/CSS fallbacks.</p>`,
-    buttons: [],
-  });
-  const select = dialog.el.querySelector("#theme-dialog-select") as HTMLSelectElement;
-  select.value = currentTheme();
-  const actions = document.createElement("div");
-  actions.className = "dlg-actions";
-  const apply = document.createElement("button");
-  apply.className = "btn98 primary";
-  apply.textContent = "Apply";
-  apply.addEventListener("click", () => {
-    changeTheme(select.value as Theme);
-    dialog.close();
-  });
-  const close = document.createElement("button");
-  close.className = "btn98";
-  close.textContent = "Cancel";
-  close.addEventListener("click", dialog.close);
-  actions.append(apply, close);
-  dialog.el.querySelector(".win-body")?.appendChild(actions);
-}
-
 function openAudioFormat() {
   const p = getParams();
   showDialog({
@@ -1279,7 +1185,7 @@ function openAbout() {
     bodyHtml: `
       <p><b>Win98 Speech Studio</b> — all-in-one Text-to-Speech studio in Windows 98 style.</p>
       <p><b>Edge Neural TTS</b> — powered by Microsoft Edge Read Aloud through this app's own <code>api/tts.php</code> endpoint. No API key, account, or Node.js runtime is required. Text is sent to Microsoft's Edge service, whose unofficial protocol may change.</p>
-      <p>UI assets: <code>bartekl1/windows-ui-assets</code> supplies XP–11 icons, cursors, and sounds. Win98 uses the closest available XP set; all four themes have local manifests under <code>win98-assets/</code>, with documented SVG/CSS fallbacks for missing frames, gradients, and states.</p>`,
+      <p>UI assets: <code>bartekl1/windows-ui-assets</code> (Windows XP set used as the closest match — upstream has no Win98 assets). See <code>scripts/prepare-assets.mjs</code> and <code>win98-assets/asset-manifest.json</code>.</p>`,
   });
 }
 
@@ -1294,8 +1200,6 @@ function hydrateStaticAssets(): void {
   });
 }
 
-document.addEventListener("speech-studio-theme-change", refreshThemeAssets);
-applyTheme(readTheme(browserStorage()));
 hydrateStaticAssets();
 buildDesktop();
 buildMainWindow();
